@@ -148,6 +148,7 @@ namespace DualSenseHub
         private byte _lastGameRumbleL;
         private byte _lastGameRumbleR;
         private double _rainbowSyncOriginSec;
+        private double _lastSolidKeepAliveSec;
         private bool _firmwareQueried;
         private volatile bool _globalDisableGameRumble;
 
@@ -236,13 +237,27 @@ namespace DualSenseHub
         public void SetRumble(byte left, byte right)
         {
             ControllerProfile prof;
+            byte r, g, b;
             lock (_stateLock)
             {
                 _motorLeft = left;
                 _motorRight = right;
-                prof = _currentProfile != null ? _currentProfile.Clone() : ControllerProfile.CreateDefaultForMac(Info.MacAddress);
+                if (_currentProfile == null) return;
+                prof = _currentProfile.Clone();
+                if (string.Equals(prof.LightbarMode, "Solid", StringComparison.OrdinalIgnoreCase) || !_hasSentColor)
+                {
+                    r = prof.ColorR;
+                    g = prof.ColorG;
+                    b = prof.ColorB;
+                }
+                else
+                {
+                    r = _lastSentR;
+                    g = _lastSentG;
+                    b = _lastSentB;
+                }
             }
-            SendProfileInternal(prof, prof.ColorR, prof.ColorG, prof.ColorB, false);
+            SendProfileInternal(prof, r, g, b, false);
         }
 
         public void ResetRainbowSyncOrigin(double currentClockSeconds)
@@ -308,9 +323,53 @@ namespace DualSenseHub
             return SendProfileInternal(clone, r, g, b, forceLightbarSetup);
         }
 
+        private void ScheduleLightbarReinforce(ControllerProfile expectedProf)
+        {
+            if (expectedProf == null || !IsAlive) return;
+            ControllerProfile copy = expectedProf.Clone();
+            int[] delays = new int[] { 350, 550, 900 };
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    for (int i = 0; i < delays.Length; i++)
+                    {
+                        Thread.Sleep(delays[i]);
+                        if (!IsAlive) return;
+                        ControllerProfile current = GetCurrentProfileSnapshot();
+                        if (current == null ||
+                            current.ColorR != copy.ColorR ||
+                            current.ColorG != copy.ColorG ||
+                            current.ColorB != copy.ColorB ||
+                            !string.Equals(current.LightbarMode, copy.LightbarMode, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return;
+                        }
+                        ApplyProfile(copy, false);
+                    }
+                }
+                catch
+                {
+                }
+            });
+        }
+
         public void ApplyEmulationMode(ViGEmBusConnection vigemBus, string exePath, ControllerProfile prof, bool allowUac)
         {
             if (!IsAlive || prof == null) return;
+
+            ControllerProfile syncedProf = prof.Clone();
+            lock (_stateLock)
+            {
+                _currentProfile = syncedProf;
+                if (_globalDisableGameRumble || syncedProf.DisableGameRumble)
+                {
+                    _motorLeft = 0;
+                    _motorRight = 0;
+                    _lastGameRumbleL = 0;
+                    _lastGameRumbleR = 0;
+                }
+            }
 
             string mode = prof.EmulationMode;
             if (!string.Equals(mode, "DS4", StringComparison.OrdinalIgnoreCase) &&
@@ -342,6 +401,8 @@ namespace DualSenseHub
                 }
                 ActiveEmulationMode = "Native";
                 EmulationStatusMessage = "Modo Nativo PS5 activo: los juegos compatibles ven tu DualSense real.";
+                ApplyProfile(syncedProf, false);
+                ScheduleLightbarReinforce(syncedProf);
                 return;
             }
 
@@ -394,6 +455,8 @@ namespace DualSenseHub
             {
                 ActiveEmulationMode = "Native";
                 EmulationStatusMessage = busErr;
+                ApplyProfile(syncedProf, false);
+                ScheduleLightbarReinforce(syncedProf);
                 return;
             }
 
@@ -430,6 +493,9 @@ namespace DualSenseHub
                         if (_virtualPad != null) _virtualPad.SubmitTelemetry(snap);
                     }
                 }
+
+                ApplyProfile(syncedProf, false);
+                ScheduleLightbarReinforce(syncedProf);
             }
             catch (Exception ex)
             {
@@ -504,12 +570,27 @@ namespace DualSenseHub
             if (!IsAlive) return;
             ControllerProfile prof;
             double syncOrigin;
+            bool isSolid = false;
             lock (_stateLock)
             {
                 if (_currentProfile == null) return;
-                if (string.Equals(_currentProfile.LightbarMode, "Solid", StringComparison.OrdinalIgnoreCase)) return;
+                if (string.Equals(_currentProfile.LightbarMode, "Solid", StringComparison.OrdinalIgnoreCase))
+                {
+                    if ((elapsedSeconds - _lastSolidKeepAliveSec) < 1.5)
+                    {
+                        return;
+                    }
+                    _lastSolidKeepAliveSec = elapsedSeconds;
+                    isSolid = true;
+                }
                 prof = _currentProfile.Clone();
                 syncOrigin = _rainbowSyncOriginSec;
+            }
+
+            if (isSolid)
+            {
+                SendProfileInternal(prof, prof.ColorR, prof.ColorG, prof.ColorB, false, true, 250);
+                return;
             }
 
             byte r = prof.ColorR;
@@ -1060,11 +1141,6 @@ namespace DualSenseHub
                 if (prof == null)
                 {
                     prof = ControllerProfile.CreateDefaultForMac(ac.Info.MacAddress);
-                    _store.UpsertProfile(prof);
-                }
-                else
-                {
-                    prof.LastSeenUtc = DateTime.UtcNow.ToString("o");
                     _store.UpsertProfile(prof);
                 }
 

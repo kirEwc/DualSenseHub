@@ -94,7 +94,7 @@ namespace DualSenseHub
             // Tarjeta 2: Carpeta de perfiles y ajustes
             RoundedCard cardData = new RoundedCard();
             cardData.CardTitle = "Carpeta de perfiles y ajustes";
-            cardData.CardSubtitle = "Tus perfiles se conservan aunque actualices la aplicación.";
+            cardData.CardSubtitle = "Perfiles en archivo cifrado .ds9profile (solo escritura al guardar).";
             cardData.Location = new Point(16, 146);
             cardData.Size = new Size(492, 132);
             Controls.Add(cardData);
@@ -156,7 +156,7 @@ namespace DualSenseHub
             cardSys.Controls.Add(lblSec1);
 
             Label lblSec2 = new Label();
-            lblSec2.Text = "✓ Anti-DLL Hijacking (System32) · Integridad HMAC-DPAPI";
+            lblSec2.Text = "✓ Anti-DLL Hijacking (System32) · Perfil cifrado DPAPI + HMAC";
             lblSec2.ForeColor = UiTheme.AccentGreen;
             lblSec2.Font = new Font("Segoe UI", 8.7f);
             lblSec2.Location = new Point(18, 68);
@@ -229,11 +229,12 @@ namespace DualSenseHub
                 }
 
                 bool keepDest = true;
-                string destConfig = Path.Combine(chosen, "config.json");
-                if (File.Exists(destConfig))
+                string destProfile = Path.Combine(chosen, AppVersion.ProfileFileName);
+                string destLegacy = Path.Combine(chosen, AppVersion.LegacyConfigFileName);
+                if (File.Exists(destProfile) || File.Exists(destLegacy))
                 {
                     DialogResult ans = MessageBox.Show(
-                        "Ya existe un archivo config.json en la carpeta elegida.\n\n" +
+                        "Ya existe un archivo de perfiles (.ds9profile) en la carpeta elegida.\n\n" +
                         "¿Deseas cargar los perfiles existentes de esa carpeta?\n" +
                         "(Elige 'No' para copiar tus perfiles actuales encima).",
                         AppVersion.AppName, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);

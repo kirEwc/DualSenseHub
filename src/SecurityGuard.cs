@@ -21,6 +21,9 @@ namespace DualSenseHub
 
         private static readonly Guid WINTRUST_ACTION_GENERIC_VERIFY_V2 = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
         private static readonly object _logLock = new object();
+        private static readonly byte[] ProfileMagic = new byte[] { 0x44, 0x53, 0x39, 0x50 }; // "DS9P"
+        private const byte ProfileContainerVersion = 1;
+        private static readonly byte[] ProfileEntropy = Encoding.UTF8.GetBytes("UniqueDualsense9irdev-DS9P-v1-ProtectedProfile");
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct WINTRUST_FILE_INFO
@@ -431,6 +434,130 @@ namespace DualSenseHub
             catch
             {
                 warning = "No se pudo verificar la firma de integridad de config.json.";
+                return false;
+            }
+        }
+
+        public static bool FixedTimeEqualsBytes(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                diff |= (a[i] ^ b[i]);
+            }
+            return diff == 0;
+        }
+
+        public static bool IsSealedProfileContainer(byte[] data)
+        {
+            return data != null &&
+                data.Length >= 41 &&
+                data[0] == ProfileMagic[0] &&
+                data[1] == ProfileMagic[1] &&
+                data[2] == ProfileMagic[2] &&
+                data[3] == ProfileMagic[3];
+        }
+
+        public static byte[] SealProfileContainer(byte[] plainPayload)
+        {
+            if (plainPayload == null) throw new ArgumentNullException("plainPayload");
+            byte[] key = GetOrCreateIntegrityKey();
+            if (key == null || key.Length == 0)
+            {
+                throw new InvalidOperationException("No se pudo obtener la clave DPAPI para sellar el perfil.");
+            }
+
+            byte[] cipher = ProtectedData.Protect(plainPayload, ProfileEntropy, DataProtectionScope.CurrentUser);
+            byte[] lenBytes = BitConverter.GetBytes(cipher.Length);
+
+            // Datos autenticados: [4B Magic "DS9P"][1B Version][4B CipherLen][Cipher]
+            byte[] authData = new byte[5 + 4 + cipher.Length];
+            Buffer.BlockCopy(ProfileMagic, 0, authData, 0, 4);
+            authData[4] = ProfileContainerVersion;
+            Buffer.BlockCopy(lenBytes, 0, authData, 5, 4);
+            Buffer.BlockCopy(cipher, 0, authData, 9, cipher.Length);
+
+            byte[] hmacBytes;
+            using (HMACSHA256 hmac = new HMACSHA256(key))
+            {
+                hmacBytes = hmac.ComputeHash(authData);
+            }
+
+            // Contenedor final: [4B Magic][1B Version][32B HMAC][4B CipherLen][Cipher]
+            byte[] container = new byte[5 + 32 + 4 + cipher.Length];
+            Buffer.BlockCopy(ProfileMagic, 0, container, 0, 4);
+            container[4] = ProfileContainerVersion;
+            Buffer.BlockCopy(hmacBytes, 0, container, 5, 32);
+            Buffer.BlockCopy(lenBytes, 0, container, 37, 4);
+            Buffer.BlockCopy(cipher, 0, container, 41, cipher.Length);
+            return container;
+        }
+
+        public static bool TryUnsealProfileContainer(byte[] containerBytes, out byte[] plainPayload, out string error)
+        {
+            plainPayload = null;
+            error = "";
+            if (containerBytes == null || containerBytes.Length < 41)
+            {
+                error = "El archivo de perfil está incompleto o dañado.";
+                return false;
+            }
+            if (!IsSealedProfileContainer(containerBytes))
+            {
+                error = "Formato de perfil no reconocido.";
+                return false;
+            }
+            if (containerBytes[4] != ProfileContainerVersion)
+            {
+                error = "Versión de contenedor de perfil no compatible.";
+                return false;
+            }
+
+            int cipherLen = BitConverter.ToInt32(containerBytes, 37);
+            if (cipherLen <= 0 || 41 + cipherLen != containerBytes.Length)
+            {
+                error = "Longitud de datos cifrados inválida en el perfil.";
+                return false;
+            }
+
+            byte[] key = GetOrCreateIntegrityKey();
+            if (key == null || key.Length == 0)
+            {
+                error = "No se encontró la clave criptográfica del usuario en Windows.";
+                return false;
+            }
+
+            byte[] storedHmac = new byte[32];
+            Buffer.BlockCopy(containerBytes, 5, storedHmac, 0, 32);
+
+            byte[] authData = new byte[5 + 4 + cipherLen];
+            Buffer.BlockCopy(containerBytes, 0, authData, 0, 5);
+            Buffer.BlockCopy(containerBytes, 37, authData, 5, 4);
+            Buffer.BlockCopy(containerBytes, 41, authData, 9, cipherLen);
+
+            byte[] computedHmac;
+            using (HMACSHA256 hmac = new HMACSHA256(key))
+            {
+                computedHmac = hmac.ComputeHash(authData);
+            }
+
+            if (!FixedTimeEqualsBytes(storedHmac, computedHmac))
+            {
+                error = "La firma criptográfica del archivo de perfil no coincide (posible alteración externa).";
+                return false;
+            }
+
+            try
+            {
+                byte[] cipher = new byte[cipherLen];
+                Buffer.BlockCopy(containerBytes, 41, cipher, 0, cipherLen);
+                plainPayload = ProtectedData.Unprotect(cipher, ProfileEntropy, DataProtectionScope.CurrentUser);
+                return true;
+            }
+            catch
+            {
+                error = "No se pudo descifrar el archivo de perfil con la cuenta actual de Windows.";
                 return false;
             }
         }

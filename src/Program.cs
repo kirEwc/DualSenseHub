@@ -114,18 +114,22 @@ namespace DualSenseHub
         private static int RunSelfTest()
         {
             string tempDir = Path.GetTempPath();
-            string testJson = Path.Combine(tempDir, "dualsensehub_selftest.json");
+            string testProfile = Path.Combine(tempDir, "dualsensehub_selftest.ds9profile");
             string testLog = Path.Combine(tempDir, "dualsensehub_selftest.log");
             StringBuilder log = new StringBuilder();
 
             try
             {
-                if (!SecurityGuard.IsSafeFileNotReparsePoint(testJson) || !SecurityGuard.IsSafeFileNotReparsePoint(testLog))
+                if (!SecurityGuard.IsSafeFileNotReparsePoint(testProfile) || !SecurityGuard.IsSafeFileNotReparsePoint(testLog))
                 {
                     return 98;
                 }
-                if (File.Exists(testJson)) File.Delete(testJson);
-                if (File.Exists(testJson + ".hmac")) File.Delete(testJson + ".hmac");
+                if (File.Exists(testProfile))
+                {
+                    File.SetAttributes(testProfile, FileAttributes.Normal);
+                    File.Delete(testProfile);
+                }
+                if (File.Exists(testProfile + ".hmac")) File.Delete(testProfile + ".hmac");
                 log.AppendLine("=== " + AppVersion.AppName + " Self-Test ===");
                 log.AppendLine("Timestamp: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
 
@@ -180,12 +184,12 @@ namespace DualSenseHub
                 }
                 log.AppendLine(string.Format("Bluetooth Win32 Scan -> Total={0}, Mandos={1}", btDevs.Count, btCtrlCount));
 
-                // 4. Verificar calibracion LED + Persistencia JSON
+                // 4. Verificar calibracion LED + Persistencia cifrada .ds9profile
                 byte calR, calG, calB;
                 DualSenseProtocol.ApplyLedCalibration(255, 0, 120, out calR, out calG, out calB);
                 log.AppendLine(string.Format("Calibracion LED (255,0,120) -> ({0},{1},{2})", calR, calG, calB));
 
-                ProfileStore store = new ProfileStore(testJson);
+                ProfileStore store = new ProfileStore(testProfile);
                 store.Load();
 
                 ControllerProfile sampleProf = new ControllerProfile();
@@ -198,16 +202,16 @@ namespace DualSenseHub
                 sampleProf.PlayerLedsMask = 0x00;
                 store.UpsertProfile(sampleProf);
 
-                ProfileStore reloadedStore = new ProfileStore(testJson);
+                ProfileStore reloadedStore = new ProfileStore(testProfile);
                 reloadedStore.Load();
                 ControllerProfile reloadedSample = reloadedStore.GetProfile("4C:B9:50:A4:27:FF");
                 if (reloadedSample == null || !string.Equals(reloadedSample.EmulationMode, "DS4", StringComparison.Ordinal))
                 {
-                    log.AppendLine("ERROR: Fallo la recarga del perfil JSON.");
+                    log.AppendLine("ERROR: Fallo la recarga del perfil cifrado.");
                     File.WriteAllText(testLog, log.ToString(), Encoding.UTF8);
                     return 3;
                 }
-                log.AppendLine("Persistencia JSON OK -> Mode=" + reloadedSample.EmulationMode);
+                log.AppendLine("Persistencia cifrada OK -> Mode=" + reloadedSample.EmulationMode);
 
                 // 5. Verificar mando HID conectado si esta encendido ahora mismo
                 using (ControllerManager manager = new ControllerManager(store))

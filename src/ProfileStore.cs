@@ -345,13 +345,17 @@ namespace DualSenseHub
 
             if (copyFromPreviousIfMissing)
             {
-                string newConfig = Path.Combine(newDir, "config.json");
-                string oldConfig = Path.Combine(oldDir, "config.json");
-                if (!File.Exists(newConfig) && File.Exists(oldConfig) &&
-                    SecurityGuard.IsSafeFileNotReparsePoint(oldConfig) &&
-                    SecurityGuard.IsSafeFileNotReparsePoint(newConfig))
+                string[] names = new string[] { AppVersion.ProfileFileName, AppVersion.LegacyConfigFileName };
+                for (int i = 0; i < names.Length; i++)
                 {
-                    File.Copy(oldConfig, newConfig, false);
+                    string dst = Path.Combine(newDir, names[i]);
+                    string src = Path.Combine(oldDir, names[i]);
+                    if (!File.Exists(dst) && File.Exists(src) &&
+                        SecurityGuard.IsSafeFileNotReparsePoint(src) &&
+                        SecurityGuard.IsSafeFileNotReparsePoint(dst))
+                    {
+                        File.Copy(src, dst, false);
+                    }
                 }
             }
 
@@ -364,24 +368,78 @@ namespace DualSenseHub
             }
         }
 
-        public ProfileStore()
-            : this(Path.Combine(GetConfiguredDataDirectory(), "config.json"))
+        public static string GetLastSelectedMac()
         {
             try
             {
-                if (!File.Exists(_configPath) && SecurityGuard.IsSafeFileNotReparsePoint(_configPath))
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(AppVersion.RegistryAppKey, false))
                 {
-                    string defaultCfg = Path.Combine(GetDefaultDataDirectory(), "config.json");
-                    if (!string.Equals(_configPath, defaultCfg, StringComparison.OrdinalIgnoreCase) &&
-                        File.Exists(defaultCfg) &&
-                        SecurityGuard.IsSafeFileNotReparsePoint(defaultCfg))
+                    if (key != null)
                     {
-                        string dir = Path.GetDirectoryName(_configPath);
-                        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                        object val = key.GetValue(AppVersion.LastSelectedMacValueName);
+                        if (val != null)
                         {
-                            Directory.CreateDirectory(dir);
+                            string mac = NativeHid.FormatMac(val.ToString());
+                            if (SecurityGuard.IsValidMac(mac)) return mac;
                         }
-                        File.Copy(defaultCfg, _configPath, false);
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return "";
+        }
+
+        public static void SetLastSelectedMac(string mac)
+        {
+            string norm = NativeHid.FormatMac(mac);
+            if (!SecurityGuard.IsValidMac(norm)) return;
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(AppVersion.RegistryAppKey))
+                {
+                    if (key != null)
+                    {
+                        key.SetValue(AppVersion.LastSelectedMacValueName, norm, RegistryValueKind.String);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public ProfileStore()
+            : this(Path.Combine(GetConfiguredDataDirectory(), AppVersion.ProfileFileName))
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(_configPath);
+                string localLegacy = !string.IsNullOrEmpty(dir) ? Path.Combine(dir, AppVersion.LegacyConfigFileName) : "";
+                if (!File.Exists(_configPath) && (string.IsNullOrEmpty(localLegacy) || !File.Exists(localLegacy)) &&
+                    SecurityGuard.IsSafeFileNotReparsePoint(_configPath))
+                {
+                    string defaultDir = GetDefaultDataDirectory();
+                    string defaultProfile = Path.Combine(defaultDir, AppVersion.ProfileFileName);
+                    string defaultLegacy = Path.Combine(defaultDir, AppVersion.LegacyConfigFileName);
+
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    {
+                        Directory.CreateDirectory(dir);
+                    }
+
+                    if (!string.Equals(dir ?? "", defaultDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (File.Exists(defaultProfile) && SecurityGuard.IsSafeFileNotReparsePoint(defaultProfile))
+                        {
+                            File.Copy(defaultProfile, _configPath, false);
+                        }
+                        else if (File.Exists(defaultLegacy) && SecurityGuard.IsSafeFileNotReparsePoint(defaultLegacy) &&
+                            !string.IsNullOrEmpty(localLegacy) && SecurityGuard.IsSafeFileNotReparsePoint(localLegacy))
+                        {
+                            File.Copy(defaultLegacy, localLegacy, false);
+                        }
                     }
                 }
             }
@@ -408,91 +466,185 @@ namespace DualSenseHub
             }
         }
 
+        private AppConfig DeserializeSanitizedConfig(byte[] plainJsonBytes)
+        {
+            using (MemoryStream ms = new MemoryStream(plainJsonBytes))
+            {
+                DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(AppConfig));
+                AppConfig loaded = serializer.ReadObject(ms) as AppConfig;
+                if (loaded == null) return null;
+
+                loaded.EnsureDefaults();
+                List<ControllerProfile> sanitized = new List<ControllerProfile>();
+                for (int i = 0; i < loaded.Profiles.Count && sanitized.Count < MaxProfilesCount; i++)
+                {
+                    ControllerProfile clean = SecurityGuard.SanitizeProfile(loaded.Profiles[i]);
+                    if (clean != null) sanitized.Add(clean);
+                }
+                loaded.Profiles = sanitized;
+                if (!SecurityGuard.IsValidMac(loaded.LastSelectedMac))
+                {
+                    loaded.LastSelectedMac = "";
+                }
+                return loaded;
+            }
+        }
+
+        private static void ClearReadOnlyIfExists(string filePath)
+        {
+            try
+            {
+                if (File.Exists(filePath))
+                {
+                    FileAttributes attrs = File.GetAttributes(filePath);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(filePath, attrs & ~FileAttributes.ReadOnly);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
         public void Load()
         {
             lock (_lockObj)
             {
                 LastIntegrityWarning = "";
-                if (!File.Exists(_configPath))
+                if (File.Exists(_configPath))
                 {
-                    _config = new AppConfig();
-                    return;
-                }
-                if (!SecurityGuard.IsSafeFileNotReparsePoint(_configPath))
-                {
-                    LastIntegrityWarning = "Se bloqueó la carga de config.json porque apunta a un enlace simbólico.";
-                    SecurityGuard.LogSecurityEvent(Path.GetDirectoryName(_configPath), LastIntegrityWarning);
-                    _config = new AppConfig();
-                    return;
-                }
-                try
-                {
-                    FileInfo fi = new FileInfo(_configPath);
-                    if (fi.Length > MaxConfigBytes)
+                    if (!SecurityGuard.IsSafeFileNotReparsePoint(_configPath))
                     {
-                        LastIntegrityWarning = "Se bloqueó config.json porque excede el límite de tamaño seguro (512 KB).";
+                        LastIntegrityWarning = "Se bloqueó la carga del perfil porque apunta a un enlace simbólico.";
                         SecurityGuard.LogSecurityEvent(Path.GetDirectoryName(_configPath), LastIntegrityWarning);
                         _config = new AppConfig();
                         return;
                     }
-
-                    byte[] bytes = File.ReadAllBytes(_configPath);
-                    string integrityWarning;
-                    bool hmacValid = SecurityGuard.VerifyConfigIntegrity(_configPath, bytes, out integrityWarning);
-                    if (!hmacValid)
+                    try
                     {
-                        LastIntegrityWarning = integrityWarning;
-                        SecurityGuard.LogSecurityEvent(Path.GetDirectoryName(_configPath), integrityWarning);
-                    }
-
-                    using (MemoryStream ms = new MemoryStream(bytes))
-                    {
-                        DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(AppConfig));
-                        AppConfig loaded = serializer.ReadObject(ms) as AppConfig;
-                        if (loaded != null)
+                        FileInfo fi = new FileInfo(_configPath);
+                        if (fi.Length > MaxConfigBytes)
                         {
-                            bool needsMigration = (loaded.SchemaVersion < AppVersion.ConfigSchemaVersion) ||
-                                (!string.Equals(loaded.LastAppVersion ?? "", AppVersion.Version, StringComparison.Ordinal)) ||
-                                !File.Exists(_configPath + ".hmac");
-
-                            if (needsMigration)
-                            {
-                                TryCreateBackup(bytes, loaded.SchemaVersion);
-                                loaded.SchemaVersion = AppVersion.ConfigSchemaVersion;
-                                loaded.LastAppVersion = AppVersion.Version;
-                            }
-
-                            loaded.EnsureDefaults();
-                            List<ControllerProfile> sanitized = new List<ControllerProfile>();
-                            for (int i = 0; i < loaded.Profiles.Count && sanitized.Count < MaxProfilesCount; i++)
-                            {
-                                ControllerProfile clean = SecurityGuard.SanitizeProfile(loaded.Profiles[i]);
-                                if (clean != null) sanitized.Add(clean);
-                            }
-                            loaded.Profiles = sanitized;
-                            if (!SecurityGuard.IsValidMac(loaded.LastSelectedMac))
-                            {
-                                loaded.LastSelectedMac = "";
-                            }
-
-                            _config = loaded;
-
-                            if (needsMigration && hmacValid)
-                            {
-                                SaveInternal();
-                            }
+                            LastIntegrityWarning = "Se bloqueó el perfil porque excede el límite de tamaño seguro (512 KB).";
+                            SecurityGuard.LogSecurityEvent(Path.GetDirectoryName(_configPath), LastIntegrityWarning);
+                            _config = new AppConfig();
                             return;
                         }
+
+                        byte[] bytes = File.ReadAllBytes(_configPath);
+                        if (SecurityGuard.IsSealedProfileContainer(bytes))
+                        {
+                            byte[] plainBytes;
+                            string unsealErr;
+                            if (!SecurityGuard.TryUnsealProfileContainer(bytes, out plainBytes, out unsealErr))
+                            {
+                                LastIntegrityWarning = unsealErr;
+                                SecurityGuard.LogSecurityEvent(Path.GetDirectoryName(_configPath), unsealErr);
+                                _config = new AppConfig();
+                                return;
+                            }
+
+                            AppConfig loadedSealed = DeserializeSanitizedConfig(plainBytes);
+                            if (loadedSealed != null)
+                            {
+                                _config = loadedSealed;
+                                return;
+                            }
+                            LastIntegrityWarning = "Contenido interno del perfil no válido.";
+                            _config = new AppConfig();
+                            return;
+                        }
+                        else
+                        {
+                            string legacyWarn;
+                            bool hmacValid = SecurityGuard.VerifyConfigIntegrity(_configPath, bytes, out legacyWarn);
+                            if (!hmacValid)
+                            {
+                                LastIntegrityWarning = legacyWarn;
+                                SecurityGuard.LogSecurityEvent(Path.GetDirectoryName(_configPath), legacyWarn);
+                            }
+
+                            AppConfig loadedPlain = DeserializeSanitizedConfig(bytes);
+                            if (loadedPlain != null)
+                            {
+                                _config = loadedPlain;
+                                if (hmacValid && _configPath.EndsWith(".ds9profile", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    TryCreateBackup(bytes, loadedPlain.SchemaVersion, "migrated");
+                                    SaveInternal();
+                                }
+                                return;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                    _config = new AppConfig();
+                    return;
+                }
+
+                // Migracion automatica desde config.json legado hacia profiles.ds9profile cifrado
+                string dir = Path.GetDirectoryName(_configPath);
+                string legacyPath = !string.IsNullOrEmpty(dir) ? Path.Combine(dir, AppVersion.LegacyConfigFileName) : "";
+                if (!string.IsNullOrEmpty(legacyPath) && !string.Equals(legacyPath, _configPath, StringComparison.OrdinalIgnoreCase) && File.Exists(legacyPath))
+                {
+                    if (!SecurityGuard.IsSafeFileNotReparsePoint(legacyPath))
+                    {
+                        LastIntegrityWarning = "Se bloqueó config.json legado porque apunta a un enlace simbólico.";
+                        SecurityGuard.LogSecurityEvent(dir, LastIntegrityWarning);
+                        _config = new AppConfig();
+                        return;
+                    }
+                    try
+                    {
+                        FileInfo fiLeg = new FileInfo(legacyPath);
+                        if (fiLeg.Length <= MaxConfigBytes)
+                        {
+                            byte[] legBytes = File.ReadAllBytes(legacyPath);
+                            string legWarn;
+                            bool legValid = SecurityGuard.VerifyConfigIntegrity(legacyPath, legBytes, out legWarn);
+                            if (!legValid)
+                            {
+                                LastIntegrityWarning = legWarn;
+                                SecurityGuard.LogSecurityEvent(dir, legWarn);
+                            }
+
+                            AppConfig migrated = DeserializeSanitizedConfig(legBytes);
+                            if (migrated != null)
+                            {
+                                TryCreateBackup(legBytes, migrated.SchemaVersion, "migrated");
+                                _config = migrated;
+                                if (legValid)
+                                {
+                                    SaveInternal();
+                                    if (File.Exists(_configPath))
+                                    {
+                                        try { File.Delete(legacyPath); } catch { }
+                                        try
+                                        {
+                                            string legHmac = legacyPath + ".hmac";
+                                            if (File.Exists(legHmac)) File.Delete(legHmac);
+                                        }
+                                        catch { }
+                                    }
+                                }
+                                return;
+                            }
+                        }
+                    }
+                    catch
+                    {
                     }
                 }
-                catch
-                {
-                }
+
                 _config = new AppConfig();
             }
         }
 
-        private void TryCreateBackup(byte[] rawBytes, int previousSchema)
+        private void TryCreateBackup(byte[] rawBytes, int previousSchema, string prefix)
         {
             try
             {
@@ -504,7 +656,7 @@ namespace DualSenseHub
                     Directory.CreateDirectory(backupDir);
                 }
                 string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                string backupFile = Path.Combine(backupDir, string.Format("config.pre-v{0}-{1}.json", previousSchema, stamp));
+                string backupFile = Path.Combine(backupDir, string.Format("config.{0}-v{1}-{2}.json", prefix, previousSchema, stamp));
                 if (SecurityGuard.IsSafeFileNotReparsePoint(backupFile))
                 {
                     File.WriteAllBytes(backupFile, rawBytes);
@@ -531,19 +683,25 @@ namespace DualSenseHub
                     Directory.CreateDirectory(fullDir);
                 }
 
-                string newConfigPath = Path.Combine(fullDir, "config.json");
+                string newConfigPath = Path.Combine(fullDir, AppVersion.ProfileFileName);
+                string legacyDestPath = Path.Combine(fullDir, AppVersion.LegacyConfigFileName);
                 if (!SecurityGuard.IsSafeFileNotReparsePoint(newConfigPath))
                 {
                     throw new InvalidOperationException("El archivo destino es un enlace simbólico no permitido.");
                 }
 
-                if (!keepDestinationIfExists || !File.Exists(newConfigPath))
+                if (!keepDestinationIfExists || (!File.Exists(newConfigPath) && !File.Exists(legacyDestPath)))
                 {
                     if (File.Exists(_configPath) && SecurityGuard.IsSafeFileNotReparsePoint(_configPath))
                     {
                         byte[] srcBytes = File.ReadAllBytes(_configPath);
+                        ClearReadOnlyIfExists(newConfigPath);
                         File.WriteAllBytes(newConfigPath, srcBytes);
-                        SecurityGuard.WriteConfigIntegrity(newConfigPath, srcBytes);
+                        try
+                        {
+                            File.SetAttributes(newConfigPath, File.GetAttributes(newConfigPath) | FileAttributes.ReadOnly);
+                        }
+                        catch { }
                     }
                 }
 
@@ -572,7 +730,7 @@ namespace DualSenseHub
         {
             if (!SecurityGuard.IsSafeFileNotReparsePoint(_configPath))
             {
-                throw new InvalidOperationException("Archivo de configuración rechazado (enlace simbólico).");
+                throw new InvalidOperationException("Archivo de perfil rechazado (enlace simbólico).");
             }
 
             _config.SchemaVersion = AppVersion.ConfigSchemaVersion;
@@ -599,8 +757,11 @@ namespace DualSenseHub
                 serializedBytes = ms.ToArray();
             }
 
-            File.WriteAllBytes(tmpPath, serializedBytes);
+            byte[] sealedBytes = SecurityGuard.SealProfileContainer(serializedBytes);
+            ClearReadOnlyIfExists(tmpPath);
+            File.WriteAllBytes(tmpPath, sealedBytes);
 
+            ClearReadOnlyIfExists(_configPath);
             if (File.Exists(_configPath))
             {
                 File.Copy(tmpPath, _configPath, true);
@@ -611,7 +772,23 @@ namespace DualSenseHub
                 File.Move(tmpPath, _configPath);
             }
 
-            SecurityGuard.WriteConfigIntegrity(_configPath, serializedBytes);
+            try
+            {
+                File.SetAttributes(_configPath, File.GetAttributes(_configPath) | FileAttributes.ReadOnly);
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                string obsoleteHmac = _configPath + ".hmac";
+                if (File.Exists(obsoleteHmac)) File.Delete(obsoleteHmac);
+            }
+            catch
+            {
+            }
+
             LastIntegrityWarning = "";
         }
 

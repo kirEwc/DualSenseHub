@@ -2828,7 +2828,11 @@ namespace DualSenseHub
 
         private void SelectInitialController()
         {
-            string lastMac = _store.Config.LastSelectedMac;
+            string lastMac = ProfileStore.GetLastSelectedMac();
+            if (string.IsNullOrEmpty(lastMac))
+            {
+                lastMac = _store.Config.LastSelectedMac;
+            }
             if (!string.IsNullOrEmpty(lastMac))
             {
                 for (int i = 0; i < _lstControllers.Items.Count; i++)
@@ -2887,8 +2891,7 @@ namespace DualSenseHub
         private void LoadControllerIntoEditor(string mac)
         {
             _selectedMac = NativeHid.FormatMac(mac);
-            _store.Config.LastSelectedMac = _selectedMac;
-            _store.Save();
+            ProfileStore.SetLastSelectedMac(_selectedMac);
 
             ControllerProfile stored = _store.GetProfile(_selectedMac);
             if (stored == null) stored = ControllerProfile.CreateDefaultForMac(_selectedMac);

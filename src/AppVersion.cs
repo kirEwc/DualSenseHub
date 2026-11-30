@@ -7,8 +7,11 @@ namespace DualSenseHub
         public const string BrandLine2 = "9irdev";
         public const string ExeFileName = "UniqueDualsense9irdev.exe";
         public const string LegacyExeFileName = "DualSenseHub.exe";
-        public const string Version = "1.5.2";
+        public const string Version = "1.6.0";
         public const int ConfigSchemaVersion = 2;
+        public const string ProfileFileName = "profiles.ds9profile";
+        public const string LegacyConfigFileName = "config.json";
+        public const string LastSelectedMacValueName = "LastSelectedMac";
         public const string RegistryAppKey = @"Software\DualSenseHub";
         public const string RegistryUninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DualSenseHub";
         public const string DataDirValueName = "DataDirectory";
