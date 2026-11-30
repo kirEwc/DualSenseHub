@@ -231,11 +231,11 @@ namespace DualSenseHub
             WriteTriggerBlock(common, 10, state.RightTrigger);
             WriteTriggerBlock(common, 21, state.LeftTrigger);
 
-            // valid_flag2: bit2=led_brightness (lightbar_setup se envia separado una vez al conectar)
-            common[38] = 0x04;
+            // valid_flag2: bit0=LED_BRIGHTNESS_CONTROL_ENABLE (lightbar_setup se envia separado una vez al conectar)
+            common[38] = 0x01;
             common[41] = 0x00;
             common[42] = state.PlayerLedBrightness;
-            common[43] = (byte)((state.PlayerLedsMask & 0x1F) | 0x20); // 0x20 = sin fade
+            common[43] = (byte)(state.PlayerLedsMask & 0x1F); // 5 LEDs de jugador sin bit 0x20 extra
             common[44] = state.LightbarR;
             common[45] = state.LightbarG;
             common[46] = state.LightbarB;
@@ -261,8 +261,8 @@ namespace DualSenseHub
         public static byte[] BuildLightbarSetupOffPacket(bool isBluetooth, int outputReportLen, ref int sequence)
         {
             byte[] common = new byte[47];
-            // DS_OUTPUT_VALID_FLAG2_LIGHTBAR_SETUP_CONTROL_ENABLE (0x01) + DS_OUTPUT_LIGHTBAR_SETUP_LIGHT_OUT (0x02)
-            common[38] = 0x01;
+            // DS_OUTPUT_VALID_FLAG2_LIGHTBAR_SETUP_CONTROL_ENABLE (0x02) + DS_OUTPUT_LIGHTBAR_SETUP_LIGHT_OUT (0x02)
+            common[38] = 0x02;
             common[41] = 0x02;
             return WrapCommonOutputPacket(isBluetooth, outputReportLen, ref sequence, common);
         }
