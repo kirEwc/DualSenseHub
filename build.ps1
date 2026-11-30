@@ -7,21 +7,30 @@ if (-not (Test-Path $csc)) {
 }
 
 $appVersionContent = Get-Content (Join-Path $root "src\AppVersion.cs") -Raw
-$ver = "1.3.0"
+$ver = "1.4.0"
 if ($appVersionContent -match 'Version\s*=\s*"([^"]+)"') {
     $ver = $Matches[1]
 }
+$exeFile = "UniqueDualsense9irdev.exe"
+if ($appVersionContent -match 'ExeFileName\s*=\s*"([^"]+)"') {
+    $exeFile = $Matches[1]
+}
+
+$icoPath = Join-Path $root "assets\app-icon.ico"
+$pngPath = Join-Path $root "assets\app-icon.png"
+if (-not (Test-Path $icoPath)) { throw "Falta el icono: $icoPath" }
+if (-not (Test-Path $pngPath)) { throw "Falta el logo PNG: $pngPath" }
 
 $distDir = Join-Path $root "dist"
 if (-not (Test-Path $distDir)) {
     New-Item -ItemType Directory -Path $distDir -Force | Out-Null
 }
 
-# Limpiar instaladores anteriores en dist\ y en la raiz
-Get-ChildItem -Path $distDir -Filter "DualSenseHub-Setup-*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+# Limpiar binarios anteriores en dist\
+Get-ChildItem -Path $distDir -Filter "*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
-$appExe = Join-Path $distDir "DualSenseHub.exe"
-$versionedSetupExe = Join-Path $distDir ("DualSenseHub-Setup-v" + $ver + ".exe")
+$appExe = Join-Path $distDir $exeFile
+$versionedSetupExe = Join-Path $distDir ("UniqueDualsense9irdev-Setup-v" + $ver + ".exe")
 $manifest = Join-Path $root "src\app.manifest"
 if (-not (Test-Path $manifest)) {
     throw "No se encontro el manifiesto UAC en: $manifest"
@@ -38,6 +47,9 @@ $appArgs = @(
     "/platform:x64",
     "/optimize+",
     "/win32manifest:$manifest",
+    "/win32icon:$icoPath",
+    "/resource:$icoPath,app-icon.ico",
+    "/resource:$pngPath,app-icon.png",
     "/out:$appExe",
     "/r:System.dll",
     "/r:System.Drawing.dll",
@@ -47,7 +59,7 @@ $appArgs = @(
     "/r:System.Xml.dll"
 ) + $appSources
 
-Write-Host "1/2 Compilando dist\DualSenseHub.exe v$ver (con manifiesto requireAdministrator)..."
+Write-Host "1/2 Compilando dist\$exeFile v$ver (con logo e icono + requireAdministrator)..."
 & $csc @appArgs
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
@@ -55,6 +67,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $installerSources = @(Get-ChildItem -Path (Join-Path $root "installer") -Filter "*.cs" | ForEach-Object { $_.FullName })
 $installerSources += (Join-Path $root "src\AppVersion.cs")
+$installerSources += (Join-Path $root "src\ModernControls.cs")
 
 $setupArgs = @(
     "/nologo",
@@ -62,8 +75,11 @@ $setupArgs = @(
     "/platform:x64",
     "/optimize+",
     "/win32manifest:$manifest",
+    "/win32icon:$icoPath",
+    "/resource:$icoPath,app-icon.ico",
+    "/resource:$pngPath,app-icon.png",
+    "/resource:$appExe,$exeFile",
     "/out:$versionedSetupExe",
-    "/resource:$appExe,DualSenseHub.exe",
     "/r:System.dll",
     "/r:System.Drawing.dll",
     "/r:System.Windows.Forms.dll"

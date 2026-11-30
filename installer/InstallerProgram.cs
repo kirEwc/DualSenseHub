@@ -18,6 +18,7 @@ namespace DualSenseHub
         {
             InstallerLogic.HardenInstallerStartup();
             SetProcessDPIAware();
+            InstallerLogic.EnableDarkAppMode();
 
             bool uninstall = false;
             bool silentInstall = false;
@@ -83,7 +84,7 @@ namespace DualSenseHub
                 {
                     try
                     {
-                        string exe = Path.Combine(installDir, "DualSenseHub.exe");
+                        string exe = Path.Combine(installDir, AppVersion.ExeFileName);
                         Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = installDir, UseShellExecute = true });
                     }
                     catch

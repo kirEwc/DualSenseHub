@@ -18,6 +18,7 @@ namespace DualSenseHub
         {
             SecurityGuard.HardenProcessStartup();
             NativeHid.SetProcessDPIAware();
+            NativeHid.EnableDarkAppMode();
 
             bool selfTest = false;
             bool startMinimized = false;
@@ -66,7 +67,7 @@ namespace DualSenseHub
                 {
                     string msg = e != null && e.Exception != null ? e.Exception.Message : "Error inesperado";
                     SecurityGuard.LogSecurityEvent(ProfileStore.GetConfiguredDataDirectory(), "ThreadException: " + msg);
-                    MessageBox.Show("Ocurrió un error en la operación:\n" + msg, "DualSense Hub", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show("Ocurrió un error en la operación:\n" + msg, AppVersion.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 };
 
                 ProfileStore store = new ProfileStore();
@@ -125,7 +126,7 @@ namespace DualSenseHub
                 }
                 if (File.Exists(testJson)) File.Delete(testJson);
                 if (File.Exists(testJson + ".hmac")) File.Delete(testJson + ".hmac");
-                log.AppendLine("=== DualSense Hub Self-Test ===");
+                log.AppendLine("=== " + AppVersion.AppName + " Self-Test ===");
                 log.AppendLine("Timestamp: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
 
                 // 1. Verificar HidHide y permisos

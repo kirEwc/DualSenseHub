@@ -2,10 +2,153 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.IO;
+using System.Reflection;
 using System.Windows.Forms;
 
 namespace DualSenseHub
 {
+    public static class AppAssets
+    {
+        public static Icon LoadAppIcon()
+        {
+            try
+            {
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("app-icon.ico"))
+                {
+                    if (s != null)
+                    {
+                        return new Icon(s);
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                string localIco = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets\\app-icon.ico");
+                if (File.Exists(localIco))
+                {
+                    return new Icon(localIco);
+                }
+            }
+            catch
+            {
+            }
+
+            using (Bitmap bmp = new Bitmap(32, 32))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+                    using (SolidBrush bg = new SolidBrush(Color.FromArgb(18, 24, 38)))
+                    {
+                        g.FillEllipse(bg, 1, 1, 30, 30);
+                    }
+                    using (Pen ring = new Pen(UiTheme.AccentBlue, 2.2f))
+                    {
+                        g.DrawEllipse(ring, 2, 2, 28, 28);
+                    }
+                    using (SolidBrush led = new SolidBrush(UiTheme.AccentCyan))
+                    {
+                        g.FillRectangle(led, 10, 13, 12, 5);
+                    }
+                }
+                return Icon.FromHandle(bmp.GetHicon());
+            }
+        }
+
+        public static Image LoadAppLogoImage()
+        {
+            try
+            {
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("app-icon.png"))
+                {
+                    if (s != null)
+                    {
+                        using (Image tmp = Image.FromStream(s))
+                        {
+                            return new Bitmap(tmp);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                string localPng = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets\\app-icon.png");
+                if (File.Exists(localPng))
+                {
+                    using (Image tmp = Image.FromFile(localPng))
+                    {
+                        return new Bitmap(tmp);
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            using (Icon ico = LoadAppIcon())
+            {
+                return ico.ToBitmap();
+            }
+        }
+    }
+
+    public sealed class DarkMenuColorTable : ProfessionalColorTable
+    {
+        public override Color MenuBorder { get { return UiTheme.BorderHairline; } }
+        public override Color MenuItemBorder { get { return UiTheme.BorderStrong; } }
+        public override Color MenuItemSelected { get { return UiTheme.BgSurfaceElevated; } }
+        public override Color MenuItemSelectedGradientBegin { get { return UiTheme.BgSurfaceElevated; } }
+        public override Color MenuItemSelectedGradientEnd { get { return UiTheme.BgSurfaceElevated; } }
+        public override Color MenuItemPressedGradientBegin { get { return UiTheme.BgControl; } }
+        public override Color MenuItemPressedGradientEnd { get { return UiTheme.BgControl; } }
+        public override Color ToolStripDropDownBackground { get { return UiTheme.BgSurface; } }
+        public override Color ImageMarginGradientBegin { get { return UiTheme.BgSurface; } }
+        public override Color ImageMarginGradientMiddle { get { return UiTheme.BgSurface; } }
+        public override Color ImageMarginGradientEnd { get { return UiTheme.BgSurface; } }
+        public override Color SeparatorDark { get { return UiTheme.BorderHairline; } }
+        public override Color SeparatorLight { get { return UiTheme.BorderHairline; } }
+        public override Color CheckBackground { get { return Color.FromArgb(26, 40, 68); } }
+        public override Color CheckSelectedBackground { get { return Color.FromArgb(37, 99, 235); } }
+        public override Color CheckPressedBackground { get { return Color.FromArgb(37, 99, 235); } }
+    }
+
+    public sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
+    {
+        public DarkMenuRenderer() : base(new DarkMenuColorTable())
+        {
+            RoundedEdges = false;
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Enabled ? UiTheme.TextPrimary : UiTheme.TextMuted;
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            RectangleF box = new RectangleF(e.ImageRectangle.X + 2f, e.ImageRectangle.Y + 2f, 16f, 16f);
+            using (SolidBrush br = new SolidBrush(UiTheme.AccentBlue))
+            using (Pen check = new Pen(Color.White, 1.8f))
+            {
+                UiGfx.FillRoundedRect(g, br, box, 4f);
+                g.DrawLine(check, box.X + 3.5f, box.Y + 8.5f, box.X + 7f, box.Y + 12f);
+                g.DrawLine(check, box.X + 7f, box.Y + 12f, box.X + 12.5f, box.Y + 4.5f);
+            }
+        }
+    }
     public static class UiTheme
     {
         public static readonly Color BgCanvas = Color.FromArgb(11, 14, 20);
@@ -26,7 +169,7 @@ namespace DualSenseHub
 
         public static readonly Color TextPrimary = Color.FromArgb(241, 245, 249);
         public static readonly Color TextSecondary = Color.FromArgb(148, 163, 184);
-        public static readonly Color TextMuted = Color.FromArgb(100, 116, 139);
+        public static readonly Color TextMuted = Color.FromArgb(132, 148, 170);
     }
 
     public static class UiGfx
@@ -186,7 +329,10 @@ namespace DualSenseHub
         private ModernButtonVariant _variant = ModernButtonVariant.Secondary;
         private int _cornerRadius = 8;
         private Color _customFillColor = Color.Empty;
+        private Color _customBorderColor = Color.Empty;
         private Color _customTextColor = Color.Empty;
+        private StringAlignment _textAlignment = StringAlignment.Center;
+        private bool _noRestBorder;
         private bool _hover;
         private bool _pressed;
 
@@ -208,10 +354,28 @@ namespace DualSenseHub
             set { _customFillColor = value; Invalidate(); }
         }
 
+        public Color CustomBorderColor
+        {
+            get { return _customBorderColor; }
+            set { _customBorderColor = value; Invalidate(); }
+        }
+
         public Color CustomTextColor
         {
             get { return _customTextColor; }
             set { _customTextColor = value; Invalidate(); }
+        }
+
+        public StringAlignment TextAlignment
+        {
+            get { return _textAlignment; }
+            set { _textAlignment = value; Invalidate(); }
+        }
+
+        public bool NoRestBorder
+        {
+            get { return _noRestBorder; }
+            set { _noRestBorder = value; Invalidate(); }
         }
 
         public ModernButton()
@@ -298,7 +462,7 @@ namespace DualSenseHub
             if (!_customFillColor.IsEmpty)
             {
                 bg = _customFillColor;
-                border = UiGfx.Blend(_customFillColor, Color.White, 0.14f);
+                border = !_customBorderColor.IsEmpty ? _customBorderColor : UiGfx.Blend(_customFillColor, Color.White, 0.14f);
                 fg = !_customTextColor.IsEmpty ? _customTextColor : UiTheme.TextPrimary;
             }
             else if (_variant == ModernButtonVariant.Primary)
@@ -322,7 +486,7 @@ namespace DualSenseHub
             else if (_variant == ModernButtonVariant.Ghost)
             {
                 bg = Parent != null ? Parent.BackColor : UiTheme.BgSurface;
-                border = UiTheme.BorderHairline;
+                border = _noRestBorder ? bg : UiTheme.BorderHairline;
                 fg = UiTheme.TextSecondary;
             }
             else
@@ -334,9 +498,12 @@ namespace DualSenseHub
 
             if (!Enabled)
             {
-                bg = UiGfx.Blend(bg, UiTheme.BgCanvas, 0.55f);
-                border = UiTheme.BorderHairline;
-                fg = UiTheme.TextMuted;
+                if (_customFillColor.IsEmpty)
+                {
+                    bg = UiGfx.Blend(bg, UiTheme.BgCanvas, 0.55f);
+                    border = UiTheme.BorderHairline;
+                    fg = UiTheme.TextMuted;
+                }
             }
             else if (_pressed)
             {
@@ -347,6 +514,7 @@ namespace DualSenseHub
                 if (_variant == ModernButtonVariant.Ghost)
                 {
                     bg = UiTheme.BgControl;
+                    border = UiTheme.BorderHairline;
                     fg = UiTheme.TextPrimary;
                 }
                 else
@@ -369,11 +537,12 @@ namespace DualSenseHub
             using (SolidBrush textBr = new SolidBrush(fg))
             using (StringFormat sf = new StringFormat())
             {
-                sf.Alignment = StringAlignment.Center;
+                sf.Alignment = _textAlignment;
                 sf.LineAlignment = StringAlignment.Center;
                 sf.Trimming = StringTrimming.EllipsisCharacter;
                 sf.FormatFlags = StringFormatFlags.NoWrap;
-                g.DrawString(Text, Font, textBr, new RectangleF(6f, 0f, Width - 12f, Height), sf);
+                float padX = _textAlignment == StringAlignment.Near ? 10f : 6f;
+                g.DrawString(Text, Font, textBr, new RectangleF(padX, 0f, Math.Max(10f, Width - padX - 6f), Height), sf);
             }
         }
     }
@@ -657,8 +826,8 @@ namespace DualSenseHub
             float trackY = (Height - trackH) * 0.5f;
 
             RectangleF trackBg = new RectangleF(pad, trackY, trackW, trackH);
-            using (SolidBrush brBg = new SolidBrush(UiTheme.BgInput))
-            using (Pen penBg = new Pen(UiTheme.BorderHairline, 1f))
+            using (SolidBrush brBg = new SolidBrush(Color.FromArgb(40, 52, 76)))
+            using (Pen penBg = new Pen(Color.FromArgb(56, 72, 104), 1f))
             {
                 UiGfx.FillRoundedRect(g, brBg, trackBg, trackH * 0.5f);
                 UiGfx.DrawRoundedRect(g, penBg, trackBg, trackH * 0.5f);
@@ -828,8 +997,8 @@ namespace DualSenseHub
 
                 if (active)
                 {
-                    Color fill = _accentActive ? UiTheme.AccentBlue : UiTheme.BgSurfaceElevated;
-                    Color border = _accentActive ? Color.FromArgb(96, 165, 250) : UiTheme.BorderStrong;
+                    Color fill = _accentActive ? UiTheme.AccentBlue : Color.FromArgb(46, 60, 88);
+                    Color border = _accentActive ? Color.FromArgb(96, 165, 250) : Color.FromArgb(84, 108, 152);
                     using (SolidBrush brAct = new SolidBrush(fill))
                     using (Pen penAct = new Pen(border, 1f))
                     {
@@ -1097,19 +1266,19 @@ namespace DualSenseHub
                 glowColor = Color.FromArgb(168, 85, 247);
             }
 
-            float cx = Width * 0.42f;
+            float cx = Math.Max(140f, (Width - 138f) * 0.5f);
             float cy = Height * 0.50f;
 
-            // Resplandor ambiental suave debajo del touchpad
+            // Resplandor ambiental suave debajo del touchpad (contenido dentro de la tarjeta)
             if (!isOff)
             {
-                RectangleF glowRect = new RectangleF(cx - 115f, cy - 54f, 230f, 108f);
+                RectangleF glowRect = new RectangleF(cx - 110f, cy - 42f, 220f, 84f);
                 using (GraphicsPath glowPath = new GraphicsPath())
                 {
                     glowPath.AddEllipse(glowRect);
                     using (PathGradientBrush pgb = new PathGradientBrush(glowPath))
                     {
-                        pgb.CenterColor = Color.FromArgb(105, glowColor);
+                        pgb.CenterColor = Color.FromArgb(92, glowColor);
                         pgb.SurroundColors = new Color[] { Color.FromArgb(0, glowColor) };
                         g.FillPath(pgb, glowPath);
                     }
@@ -1119,12 +1288,12 @@ namespace DualSenseHub
             // Silueta minimalista DualSense (cuerpo central + grips)
             using (GraphicsPath body = new GraphicsPath())
             {
-                body.AddBezier(cx - 72f, cy - 36f, cx - 35f, cy - 42f, cx + 35f, cy - 42f, cx + 72f, cy - 36f);
-                body.AddBezier(cx + 72f, cy - 36f, cx + 96f, cy - 28f, cx + 104f, cy + 16f, cx + 92f, cy + 44f);
-                body.AddBezier(cx + 92f, cy + 44f, cx + 80f, cy + 52f, cx + 64f, cy + 40f, cx + 52f, cy + 20f);
-                body.AddBezier(cx + 52f, cy + 20f, cx + 22f, cy + 24f, cx - 22f, cy + 24f, cx - 52f, cy + 20f);
-                body.AddBezier(cx - 52f, cy + 20f, cx - 64f, cy + 40f, cx - 80f, cy + 52f, cx - 92f, cy + 44f);
-                body.AddBezier(cx - 92f, cy + 44f, cx - 104f, cy + 16f, cx - 96f, cy - 28f, cx - 72f, cy - 36f);
+                body.AddBezier(cx - 72f, cy - 34f, cx - 35f, cy - 40f, cx + 35f, cy - 40f, cx + 72f, cy - 34f);
+                body.AddBezier(cx + 72f, cy - 34f, cx + 96f, cy - 26f, cx + 104f, cy + 16f, cx + 92f, cy + 42f);
+                body.AddBezier(cx + 92f, cy + 42f, cx + 80f, cy + 50f, cx + 64f, cy + 38f, cx + 52f, cy + 18f);
+                body.AddBezier(cx + 52f, cy + 18f, cx + 22f, cy + 22f, cx - 22f, cy + 22f, cx - 52f, cy + 18f);
+                body.AddBezier(cx - 52f, cy + 18f, cx - 64f, cy + 38f, cx - 80f, cy + 50f, cx - 92f, cy + 42f);
+                body.AddBezier(cx - 92f, cy + 42f, cx - 104f, cy + 16f, cx - 96f, cy - 26f, cx - 72f, cy - 34f);
                 body.CloseFigure();
 
                 using (SolidBrush bodyBrush = new SolidBrush(Color.FromArgb(26, 33, 48)))
@@ -1133,6 +1302,31 @@ namespace DualSenseHub
                     g.FillPath(bodyBrush, body);
                     g.DrawPath(bodyBorder, body);
                 }
+            }
+
+            // D-Pad izquierdo (con borde visible) y botones de accion derechos sutiles
+            using (SolidBrush padBrush = new SolidBrush(Color.FromArgb(17, 22, 34)))
+            using (Pen padPen = new Pen(Color.FromArgb(62, 76, 108), 1f))
+            {
+                float dx = cx - 66f;
+                float dy = cy - 16f;
+                RectangleF dv = new RectangleF(dx - 3.2f, dy - 9f, 6.4f, 18f);
+                RectangleF dh = new RectangleF(dx - 9f, dy - 3.2f, 18f, 6.4f);
+                UiGfx.DrawRoundedRect(g, padPen, dh, 2f);
+                UiGfx.DrawRoundedRect(g, padPen, dv, 2f);
+                UiGfx.FillRoundedRect(g, padBrush, dh, 2f);
+                UiGfx.FillRoundedRect(g, padBrush, dv, 2f);
+
+                float bx = cx + 66f;
+                float by = cy - 16f;
+                g.FillEllipse(padBrush, bx - 2.6f, by - 9.5f, 5.2f, 5.2f);
+                g.DrawEllipse(padPen, bx - 2.6f, by - 9.5f, 5.2f, 5.2f);
+                g.FillEllipse(padBrush, bx - 2.6f, by + 4.3f, 5.2f, 5.2f);
+                g.DrawEllipse(padPen, bx - 2.6f, by + 4.3f, 5.2f, 5.2f);
+                g.FillEllipse(padBrush, bx - 9.5f, by - 2.6f, 5.2f, 5.2f);
+                g.DrawEllipse(padPen, bx - 9.5f, by - 2.6f, 5.2f, 5.2f);
+                g.FillEllipse(padBrush, bx + 4.3f, by - 2.6f, 5.2f, 5.2f);
+                g.DrawEllipse(padPen, bx + 4.3f, by - 2.6f, 5.2f, 5.2f);
             }
 
             // Sticks estilizados
@@ -1290,6 +1484,235 @@ namespace DualSenseHub
             {
                 UiGfx.FillRoundedRect(g, br, rect, 8f);
                 UiGfx.DrawRoundedRect(g, pen, rect, 8f);
+            }
+        }
+    }
+
+    public sealed class DarkScrollPanel : Control
+    {
+        private readonly Panel _content;
+        private int _scrollY;
+        private int _contentHeight;
+        private bool _draggingThumb;
+        private bool _hoverThumb;
+        private int _dragStartY;
+        private int _dragStartScroll;
+
+        public Panel ContentPanel
+        {
+            get { return _content; }
+        }
+
+        public int ScrollBarReserveWidth
+        {
+            get { return NeedsScroll ? 14 : 0; }
+        }
+
+        public bool NeedsScroll
+        {
+            get { return _contentHeight > ClientSize.Height && ClientSize.Height > 10; }
+        }
+
+        public DarkScrollPanel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = UiTheme.BgCanvas;
+
+            _content = new Panel();
+            _content.Location = new Point(0, 0);
+            _content.Size = new Size(680, 500);
+            _content.BackColor = UiTheme.BgCanvas;
+            _content.ControlAdded += delegate(object sender, ControlEventArgs e)
+            {
+                AttachWheelRecursive(e.Control);
+                UpdateScrollBounds();
+            };
+            Controls.Add(_content);
+        }
+
+        private void AttachWheelRecursive(Control c)
+        {
+            if (c == null) return;
+            c.MouseWheel += OnChildMouseWheel;
+            for (int i = 0; i < c.Controls.Count; i++)
+            {
+                AttachWheelRecursive(c.Controls[i]);
+            }
+            c.ControlAdded += delegate(object s, ControlEventArgs args)
+            {
+                AttachWheelRecursive(args.Control);
+            };
+        }
+
+        private void OnChildMouseWheel(object sender, MouseEventArgs e)
+        {
+            ScrollBy(-e.Delta / 3);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ScrollBy(-e.Delta / 3);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            UpdateScrollBounds();
+        }
+
+        public void ResetScroll()
+        {
+            _scrollY = 0;
+            ApplyScroll();
+        }
+
+        public void UpdateScrollBounds()
+        {
+            int maxB = 0;
+            for (int i = 0; i < _content.Controls.Count; i++)
+            {
+                Control c = _content.Controls[i];
+                if (c.Visible)
+                {
+                    if (c.Bottom > maxB) maxB = c.Bottom;
+                }
+            }
+            _contentHeight = maxB + 12;
+            int reserve = (_contentHeight > ClientSize.Height && ClientSize.Height > 10) ? 14 : 0;
+            int targetW = Math.Max(100, ClientSize.Width - reserve);
+            int targetH = Math.Max(ClientSize.Height, _contentHeight);
+            if (_content.Width != targetW || _content.Height != targetH)
+            {
+                _content.Size = new Size(targetW, targetH);
+            }
+            ApplyScroll();
+        }
+
+        public void ScrollBy(int delta)
+        {
+            if (!NeedsScroll) return;
+            int maxScroll = Math.Max(0, _contentHeight - ClientSize.Height);
+            int next = Math.Max(0, Math.Min(maxScroll, _scrollY + delta));
+            if (next != _scrollY)
+            {
+                _scrollY = next;
+                ApplyScroll();
+            }
+        }
+
+        private void ApplyScroll()
+        {
+            int maxScroll = Math.Max(0, _contentHeight - ClientSize.Height);
+            if (_scrollY > maxScroll) _scrollY = maxScroll;
+            if (_scrollY < 0) _scrollY = 0;
+            if (_content.Top != -_scrollY)
+            {
+                _content.Top = -_scrollY;
+            }
+            Invalidate();
+        }
+
+        private RectangleF GetThumbRect()
+        {
+            if (!NeedsScroll) return RectangleF.Empty;
+            float trackH = Math.Max(20f, ClientSize.Height - 8f);
+            float ratio = ClientSize.Height / (float)Math.Max(1, _contentHeight);
+            float thumbH = Math.Max(34f, trackH * ratio);
+            int maxScroll = Math.Max(1, _contentHeight - ClientSize.Height);
+            float thumbY = 4f + (_scrollY / (float)maxScroll) * Math.Max(1f, trackH - thumbH);
+            return new RectangleF(ClientSize.Width - 9f, thumbY, 6f, thumbH);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (!NeedsScroll || e.Button != MouseButtons.Left) return;
+            RectangleF thumb = GetThumbRect();
+            if (e.X >= ClientSize.Width - 14)
+            {
+                if (e.Y >= thumb.Top && e.Y <= thumb.Bottom)
+                {
+                    _draggingThumb = true;
+                    _dragStartY = e.Y;
+                    _dragStartScroll = _scrollY;
+                    Capture = true;
+                }
+                else
+                {
+                    float trackH = Math.Max(1f, ClientSize.Height - thumb.Height - 8f);
+                    float ratio = Math.Max(0f, Math.Min(1f, (e.Y - thumb.Height * 0.5f - 4f) / trackH));
+                    _scrollY = (int)Math.Round(ratio * Math.Max(0, _contentHeight - ClientSize.Height));
+                    ApplyScroll();
+                }
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (_draggingThumb && NeedsScroll)
+            {
+                RectangleF thumb = GetThumbRect();
+                float usableTrack = Math.Max(1f, ClientSize.Height - 8f - thumb.Height);
+                int maxScroll = Math.Max(1, _contentHeight - ClientSize.Height);
+                int dy = e.Y - _dragStartY;
+                _scrollY = _dragStartScroll + (int)Math.Round((dy / usableTrack) * maxScroll);
+                ApplyScroll();
+                return;
+            }
+
+            RectangleF t = GetThumbRect();
+            bool over = NeedsScroll && e.X >= ClientSize.Width - 14 && e.Y >= t.Top && e.Y <= t.Bottom;
+            if (over != _hoverThumb)
+            {
+                _hoverThumb = over;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_draggingThumb)
+            {
+                _draggingThumb = false;
+                Capture = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_hoverThumb)
+            {
+                _hoverThumb = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(UiTheme.BgCanvas);
+
+            if (!NeedsScroll) return;
+
+            RectangleF track = new RectangleF(ClientSize.Width - 9f, 4f, 6f, ClientSize.Height - 8f);
+            using (SolidBrush brTrack = new SolidBrush(UiTheme.BgInput))
+            {
+                UiGfx.FillRoundedRect(g, brTrack, track, 3f);
+            }
+
+            RectangleF thumb = GetThumbRect();
+            Color thumbCol = (_draggingThumb || _hoverThumb)
+                ? Color.FromArgb(92, 118, 168)
+                : Color.FromArgb(62, 78, 112);
+            using (SolidBrush brThumb = new SolidBrush(thumbCol))
+            {
+                UiGfx.FillRoundedRect(g, brThumb, thumb, 3f);
             }
         }
     }

@@ -72,9 +72,10 @@ namespace DualSenseHub
         private bool _discoverNavHover;
         private int _selectedTabIndex;
 
-        // Tray
+        // Tray y branding
         private NotifyIcon _trayIcon;
         private Icon _appIcon;
+        private Image _brandLogo;
         private ContextMenuStrip _trayMenu;
 
         // Timers
@@ -91,12 +92,15 @@ namespace DualSenseHub
         private ListBox _lstControllers;
 
         // Contenedores principales mutuamente excluyentes
+        private Panel _mainHost;
         private Panel _viewController;
         private Panel _viewDiscover;
         private RoundedCard _cardNoController;
         private Panel _controllerActiveHost;
+        private Panel _contentHost;
 
         // Cabecera de mando
+        private RoundedCard _headerCard;
         private RoundedTextBox _txtControllerName;
         private ModernButton _btnSaveProfile;
         private ModernButton _btnMoreActions;
@@ -106,12 +110,14 @@ namespace DualSenseHub
 
         // Navegacion 4 pestanas propias del mando (Buscar esta fuera)
         private ModernSegmented _tabsController;
-        private Panel _panelPlay;
-        private Panel _panelLights;
-        private Panel _panelTriggers;
-        private Panel _panelMonitor;
+        private DarkScrollPanel _panelPlay;
+        private DarkScrollPanel _panelLights;
+        private DarkScrollPanel _panelTriggers;
+        private DarkScrollPanel _panelMonitor;
 
         // Pestana 1: Jugar
+        private RoundedCard _cardModes;
+        private RoundedCard _cardGuard;
         private DoubleBufferedPanel[] _modeCards = new DoubleBufferedPanel[3];
         private int _hoverModeCard = -1;
         private ModernToggle _chkAutoHidHide;
@@ -124,6 +130,18 @@ namespace DualSenseHub
         private RoundedCard _cardLightSecondary;
         private DualSenseHeroPreview _heroLightPreview;
         private ModernSegmented _segLightbarMode;
+        private DoubleBufferedPanel[] _swatchBtns = new DoubleBufferedPanel[8];
+        private Color[] _swatchColors = new Color[]
+        {
+            Color.FromArgb(0, 100, 255),
+            Color.FromArgb(255, 0, 0),
+            Color.FromArgb(255, 0, 140),
+            Color.FromArgb(195, 0, 255),
+            Color.FromArgb(0, 225, 70),
+            Color.FromArgb(0, 220, 255),
+            Color.FromArgb(255, 115, 0),
+            Color.FromArgb(0, 0, 0)
+        };
         private ModernHueBar _hueBar;
         private ModernButton _btnToggleFineRgb;
         private Panel _pnlFineRgbArea;
@@ -136,13 +154,21 @@ namespace DualSenseHub
         private ModernButton _btnColorPicker;
         private ModernToggle _chkCalibrateLed;
         private ModernButton[] _playerLedBtns = new ModernButton[5];
+        private ModernButton _btnPlayerOff;
+        private Panel _sepSecondaryLeds;
+        private Label _lblBrightnessCaption;
+        private Label _lblMuteCaption;
         private ModernSegmented _segLedBrightness;
         private ModernSegmented _segMuteLed;
+        private Label _lblSecondaryNote;
 
         // Pestana 3: Gatillos
         private RoundedCard _cardTriggersMain;
         private RoundedCard _cardRumble;
+        private RoundedCard _pnlR2Block;
+        private RoundedCard _pnlL2Block;
         private ModernToggle _chkLinkTriggers;
+        private ModernButton _btnResetTrigs;
         private ModernSegmented _segR2Mode;
         private ModernSlider _trkR2P1;
         private ModernSlider _trkR2P2;
@@ -154,7 +180,6 @@ namespace DualSenseHub
         private Label _lblR2P2Val;
         private Label _lblR2P3Val;
 
-        private RoundedCard _pnlL2Block;
         private ModernSegmented _segL2Mode;
         private ModernSlider _trkL2P1;
         private ModernSlider _trkL2P2;
@@ -172,6 +197,8 @@ namespace DualSenseHub
         private Label _lblMotorRightVal;
 
         // Pestana 4: Monitor
+        private RoundedCard _cardBat;
+        private RoundedCard _cardLive;
         private DoubleBufferedPanel _pnlBatteryBar;
         private Label _lblBatteryText;
         private Label _lblFirmwareText;
@@ -181,6 +208,9 @@ namespace DualSenseHub
         private Label _lblImuLive;
 
         // Seccion global: Buscar y emparejar mandos
+        private Label _lblDiscoverTitle;
+        private Label _lblDiscoverSub;
+        private RoundedCard _cardDiscoverSearch;
         private ModernToggle _chkDiscoverOnlyControllers;
         private ModernToggle _chkAutoAuthListen;
         private ListBox _lstDiscover;
@@ -188,6 +218,7 @@ namespace DualSenseHub
         private ModernButton _btnDiscoverScan;
         private ModernButton _btnDiscoverPair;
         private ModernButton _btnDiscoverRemove;
+        private ModernButton _btnDiscoverWinBt;
         private BluetoothPairing.BluetoothAuthListener _authListener;
         private List<BtDiscoveredDevice> _lastBtDevices = new List<BtDiscoveredDevice>();
         private volatile bool _discoverBusy;
@@ -202,6 +233,8 @@ namespace DualSenseHub
             InitializeFormStyle();
             BuildTrayIcon();
             BuildLayout();
+            UpdateResponsiveLayout();
+            UpdateDiscoverLayout();
             SetupTimers();
 
             _manager.ControllersChanged += OnManagerControllersChanged;
@@ -212,16 +245,18 @@ namespace DualSenseHub
 
         private void InitializeFormStyle()
         {
-            Text = "DualSense Hub · v" + AppVersion.Version;
+            AutoScaleMode = AutoScaleMode.None;
+            Text = AppVersion.AppName + " · v" + AppVersion.Version;
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(1024, 700);
-            MinimumSize = new Size(940, 620);
+            Size = new Size(1060, 720);
+            MinimumSize = new Size(980, 650);
             BackColor = UiTheme.BgCanvas;
             ForeColor = UiTheme.TextPrimary;
             Font = new Font("Segoe UI", 9.5f);
             DoubleBuffered = true;
 
-            _appIcon = CreateAppIcon();
+            _appIcon = AppAssets.LoadAppIcon();
+            _brandLogo = AppAssets.LoadAppLogoImage();
             Icon = _appIcon;
         }
 
@@ -234,6 +269,9 @@ namespace DualSenseHub
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            NativeHid.EnableDarkTitleBar(Handle);
+            UpdateResponsiveLayout();
+            UpdateDiscoverLayout();
             if (_startMinimized) HideToTray();
         }
 
@@ -281,50 +319,22 @@ namespace DualSenseHub
                 if (_moreActionsMenu != null) _moreActionsMenu.Dispose();
                 if (_authListener != null) _authListener.Dispose();
                 if (_appIcon != null) _appIcon.Dispose();
+                if (_brandLogo != null) _brandLogo.Dispose();
             }
             base.Dispose(disposing);
-        }
-
-        private static Icon CreateAppIcon()
-        {
-            using (Bitmap bmp = new Bitmap(32, 32))
-            {
-                using (Graphics g = Graphics.FromImage(bmp))
-                {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.Clear(Color.Transparent);
-                    using (SolidBrush bg = new SolidBrush(Color.FromArgb(18, 24, 38)))
-                    {
-                        g.FillEllipse(bg, 1, 1, 30, 30);
-                    }
-                    using (Pen ring = new Pen(UiTheme.AccentBlue, 2.5f))
-                    {
-                        g.DrawEllipse(ring, 2, 2, 28, 28);
-                    }
-                    using (SolidBrush body = new SolidBrush(UiTheme.TextPrimary))
-                    {
-                        g.FillRectangle(body, 8, 12, 16, 7);
-                        g.FillEllipse(body, 6, 12, 7, 11);
-                        g.FillEllipse(body, 19, 12, 7, 11);
-                    }
-                    using (SolidBrush led = new SolidBrush(UiTheme.AccentCyan))
-                    {
-                        g.FillRectangle(led, 12, 13, 8, 2);
-                    }
-                }
-                IntPtr hIcon = bmp.GetHicon();
-                return Icon.FromHandle(hIcon);
-            }
         }
 
         private void BuildTrayIcon()
         {
             _trayMenu = new ContextMenuStrip();
+            _trayMenu.Renderer = new DarkMenuRenderer();
+            _trayMenu.BackColor = UiTheme.BgSurface;
+            _trayMenu.ForeColor = UiTheme.TextPrimary;
             _trayMenu.Opening += delegate { RebuildTrayMenu(); };
 
             _trayIcon = new NotifyIcon();
             _trayIcon.Icon = _appIcon;
-            _trayIcon.Text = "DualSense Hub";
+            _trayIcon.Text = AppVersion.AppName;
             _trayIcon.Visible = true;
             _trayIcon.ContextMenuStrip = _trayMenu;
             _trayIcon.DoubleClick += delegate { RestoreFromTray(); };
@@ -334,8 +344,9 @@ namespace DualSenseHub
         {
             _trayMenu.Items.Clear();
 
-            ToolStripMenuItem openItem = new ToolStripMenuItem("Abrir DualSense Hub");
+            ToolStripMenuItem openItem = new ToolStripMenuItem("Abrir " + AppVersion.AppName);
             openItem.Font = new Font(openItem.Font, FontStyle.Bold);
+            openItem.ForeColor = UiTheme.TextPrimary;
             openItem.Click += delegate { RestoreFromTray(); };
             _trayMenu.Items.Add(openItem);
             _trayMenu.Items.Add(new ToolStripSeparator());
@@ -365,10 +376,12 @@ namespace DualSenseHub
             _trayMenu.Items.Add(new ToolStripSeparator());
 
             ToolStripMenuItem reapply = new ToolStripMenuItem("Reaplicar perfiles");
+            reapply.ForeColor = UiTheme.TextPrimary;
             reapply.Click += delegate { _manager.ReapplyAllProfiles(); };
             _trayMenu.Items.Add(reapply);
 
             ToolStripMenuItem exitItem = new ToolStripMenuItem("Salir");
+            exitItem.ForeColor = UiTheme.TextPrimary;
             exitItem.Click += delegate
             {
                 _allowRealClose = true;
@@ -449,7 +462,7 @@ namespace DualSenseHub
         {
             Panel sidebar = new Panel();
             sidebar.Dock = DockStyle.Left;
-            sidebar.Width = 266;
+            sidebar.Width = 284;
             sidebar.BackColor = UiTheme.BgSidebar;
             sidebar.Paint += delegate(object sender, PaintEventArgs e)
             {
@@ -460,49 +473,72 @@ namespace DualSenseHub
             };
             Controls.Add(sidebar);
 
-            Panel mainHost = new Panel();
-            mainHost.Dock = DockStyle.Fill;
-            mainHost.BackColor = UiTheme.BgCanvas;
-            mainHost.Padding = new Padding(24, 18, 24, 18);
-            Controls.Add(mainHost);
-            mainHost.BringToFront();
+            _mainHost = new Panel();
+            _mainHost.Dock = DockStyle.Fill;
+            _mainHost.BackColor = UiTheme.BgCanvas;
+            _mainHost.Padding = new Padding(24, 18, 24, 18);
+            _mainHost.Resize += delegate
+            {
+                UpdateResponsiveLayout();
+                UpdateDiscoverLayout();
+            };
+            Controls.Add(_mainHost);
+            _mainHost.BringToFront();
 
             BuildSidebar(sidebar);
-            BuildMainHost(mainHost);
+            BuildMainHost(_mainHost);
         }
 
         private void BuildSidebar(Panel parent)
         {
-            // Marca + badge version
             DoubleBufferedPanel brandRow = new DoubleBufferedPanel();
             brandRow.Location = new Point(14, 14);
-            brandRow.Size = new Size(236, 36);
+            brandRow.Size = new Size(256, 44);
             brandRow.BackColor = UiTheme.BgSidebar;
             brandRow.Paint += delegate(object sender, PaintEventArgs e)
             {
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-                using (SolidBrush orb = new SolidBrush(UiTheme.AccentBlue))
+                RectangleF logoRect = new RectangleF(1f, 4f, 36f, 36f);
+                if (_brandLogo != null)
                 {
-                    g.FillEllipse(orb, 2, 11, 10, 10);
-                }
-                using (Font fBrand = new Font("Segoe UI", 12f, FontStyle.Bold))
-                using (SolidBrush bBrand = new SolidBrush(UiTheme.TextPrimary))
-                {
-                    g.DrawString("DualSense Hub", fBrand, bBrand, 18, 5);
+                    GraphicsState saved = g.Save();
+                    using (GraphicsPath clip = UiGfx.CreateRoundedRect(logoRect, 8f))
+                    {
+                        g.SetClip(clip);
+                        g.DrawImage(_brandLogo, logoRect);
+                    }
+                    g.Restore(saved);
+                    using (Pen logoBorder = new Pen(UiTheme.BorderStrong, 1f))
+                    {
+                        UiGfx.DrawRoundedRect(g, logoBorder, logoRect, 8f);
+                    }
                 }
 
-                RectangleF verBadge = new RectangleF(180f, 8f, 52f, 20f);
+                using (Font fBrand = new Font("Segoe UI", 10.6f, FontStyle.Bold))
+                using (SolidBrush bBrand = new SolidBrush(UiTheme.TextPrimary))
+                {
+                    g.DrawString(AppVersion.BrandLine1, fBrand, bBrand, 46f, 3f);
+                }
+
+                using (Font fSub = new Font("Segoe UI", 8.8f, FontStyle.Bold))
+                using (SolidBrush bSub = new SolidBrush(UiTheme.AccentCyan))
+                {
+                    g.DrawString(AppVersion.BrandLine2, fSub, bSub, 46f, 23f);
+                }
+
+                RectangleF verBadge = new RectangleF(202f, 22f, 52f, 18f);
                 using (SolidBrush vbBg = new SolidBrush(UiTheme.BgSurfaceElevated))
                 using (Pen vbBorder = new Pen(UiTheme.BorderHairline, 1f))
-                using (Font fVer = new Font("Segoe UI", 7.6f, FontStyle.Bold))
+                using (Font fVer = new Font("Segoe UI", 7.3f, FontStyle.Bold))
                 using (SolidBrush bVer = new SolidBrush(UiTheme.TextSecondary))
                 using (StringFormat sf = new StringFormat())
                 {
-                    UiGfx.FillRoundedRect(g, vbBg, verBadge, 6f);
-                    UiGfx.DrawRoundedRect(g, vbBorder, verBadge, 6f);
+                    UiGfx.FillRoundedRect(g, vbBg, verBadge, 5f);
+                    UiGfx.DrawRoundedRect(g, vbBorder, verBadge, 5f);
                     sf.Alignment = StringAlignment.Center;
                     sf.LineAlignment = StringAlignment.Center;
                     g.DrawString("v" + AppVersion.Version, fVer, bVer, verBadge, sf);
@@ -512,8 +548,8 @@ namespace DualSenseHub
 
             // Seccion global: Buscar mandos (fuera de los mandos)
             _btnNavDiscover = new DoubleBufferedPanel();
-            _btnNavDiscover.Location = new Point(12, 60);
-            _btnNavDiscover.Size = new Size(240, 44);
+            _btnNavDiscover.Location = new Point(12, 68);
+            _btnNavDiscover.Size = new Size(258, 44);
             _btnNavDiscover.Cursor = Cursors.Hand;
             _btnNavDiscover.BackColor = UiTheme.BgSidebar;
             _btnNavDiscover.MouseEnter += delegate { _discoverNavHover = true; _btnNavDiscover.Invalidate(); };
@@ -549,7 +585,6 @@ namespace DualSenseHub
                     }
                 }
 
-                // Icono lupa vectorial
                 Color icoColor = _isDiscoverViewActive ? UiTheme.AccentCyan : UiTheme.AccentBlue;
                 using (Pen lupa = new Pen(icoColor, 1.8f))
                 {
@@ -557,7 +592,7 @@ namespace DualSenseHub
                     g.DrawLine(lupa, 25, 23, 30, 28);
                 }
 
-                using (Font fLbl = new Font("Segoe UI", 9.6f, FontStyle.Bold))
+                using (Font fLbl = new Font("Segoe UI", 9.5f, FontStyle.Bold))
                 using (SolidBrush bLbl = new SolidBrush(_isDiscoverViewActive ? Color.White : UiTheme.TextPrimary))
                 {
                     g.DrawString("Buscar mandos", fLbl, bLbl, 38, 12);
@@ -571,10 +606,9 @@ namespace DualSenseHub
             };
             parent.Controls.Add(_btnNavDiscover);
 
-            // Divisor sutil + cabecera MIS MANDOS + boton reescanear
             Panel divider = new Panel();
-            divider.Location = new Point(14, 116);
-            divider.Size = new Size(236, 1);
+            divider.Location = new Point(14, 124);
+            divider.Size = new Size(254, 1);
             divider.BackColor = UiTheme.BorderHairline;
             parent.Controls.Add(divider);
 
@@ -582,23 +616,24 @@ namespace DualSenseHub
             lblMyControllers.Text = "MIS MANDOS";
             lblMyControllers.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
             lblMyControllers.ForeColor = UiTheme.TextMuted;
-            lblMyControllers.Location = new Point(14, 129);
-            lblMyControllers.Size = new Size(160, 18);
+            lblMyControllers.Location = new Point(14, 137);
+            lblMyControllers.Size = new Size(180, 18);
             parent.Controls.Add(lblMyControllers);
 
             ModernButton btnRefresh = new ModernButton();
             btnRefresh.Text = "↻";
             btnRefresh.Variant = ModernButtonVariant.Ghost;
+            btnRefresh.NoRestBorder = true;
             btnRefresh.CornerRadius = 7;
-            btnRefresh.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
-            btnRefresh.Location = new Point(222, 123);
-            btnRefresh.Size = new Size(30, 26);
+            btnRefresh.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
+            btnRefresh.Location = new Point(240, 130);
+            btnRefresh.Size = new Size(28, 28);
             btnRefresh.Click += delegate { _manager.ScanDevices(); RefreshControllerList(); };
             parent.Controls.Add(btnRefresh);
 
             _lstControllers = new ListBox();
-            _lstControllers.Location = new Point(4, 154);
-            _lstControllers.Size = new Size(256, 444);
+            _lstControllers.Location = new Point(4, 162);
+            _lstControllers.Size = new Size(274, 456);
             _lstControllers.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             _lstControllers.BackColor = UiTheme.BgSidebar;
             _lstControllers.ForeColor = UiTheme.TextPrimary;
@@ -615,8 +650,8 @@ namespace DualSenseHub
             btnSettings.Variant = ModernButtonVariant.Secondary;
             btnSettings.CornerRadius = 9;
             btnSettings.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
-            btnSettings.Location = new Point(14, 608);
-            btnSettings.Size = new Size(236, 36);
+            btnSettings.Location = new Point(14, 628);
+            btnSettings.Size = new Size(254, 36);
             btnSettings.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnSettings.Click += delegate
             {
@@ -644,17 +679,16 @@ namespace DualSenseHub
 
         private void BuildMainHost(Panel parent)
         {
-            // Vista 1: Detalle de un mando (con sus 4 pestanas)
             _viewController = new Panel();
             _viewController.Dock = DockStyle.Fill;
             _viewController.BackColor = UiTheme.BgCanvas;
             parent.Controls.Add(_viewController);
 
-            // Vista 2: Buscar mandos global (fuera de las pestanas del mando)
             _viewDiscover = new Panel();
             _viewDiscover.Dock = DockStyle.Fill;
             _viewDiscover.BackColor = UiTheme.BgCanvas;
             _viewDiscover.Visible = false;
+            _viewDiscover.Resize += delegate { UpdateDiscoverLayout(); };
             parent.Controls.Add(_viewDiscover);
 
             BuildControllerWorkspace(_viewController);
@@ -663,12 +697,11 @@ namespace DualSenseHub
 
         private void BuildControllerWorkspace(Panel parent)
         {
-            // Tarjeta estado vacio (si no hay ningun mando guardado ni conectado)
             _cardNoController = new RoundedCard();
             _cardNoController.CardTitle = "Ningún mando DualSense seleccionado";
             _cardNoController.CardSubtitle = "Conecta un mando por USB o Bluetooth, o abre 'Buscar mandos' para emparejarlo.";
             _cardNoController.Location = new Point(0, 12);
-            _cardNoController.Size = new Size(690, 152);
+            _cardNoController.Size = new Size(700, 152);
             _cardNoController.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _cardNoController.Visible = false;
             parent.Controls.Add(_cardNoController);
@@ -681,40 +714,39 @@ namespace DualSenseHub
             btnEmptyDiscover.Click += delegate { ShowDiscoverView(); };
             _cardNoController.Controls.Add(btnEmptyDiscover);
 
-            // Host activo cuando hay un mando seleccionado
             _controllerActiveHost = new Panel();
             _controllerActiveHost.Dock = DockStyle.Fill;
             _controllerActiveHost.BackColor = UiTheme.BgCanvas;
             parent.Controls.Add(_controllerActiveHost);
 
-            // Cabecera limpia del mando en RoundedCard
-            RoundedCard headerCard = new RoundedCard();
-            headerCard.Dock = DockStyle.Top;
-            headerCard.Height = 92;
-            headerCard.CornerRadius = 12;
-            _controllerActiveHost.Controls.Add(headerCard);
+            _headerCard = new RoundedCard();
+            _headerCard.Dock = DockStyle.Top;
+            _headerCard.Height = 84;
+            _headerCard.CornerRadius = 12;
+            _controllerActiveHost.Controls.Add(_headerCard);
 
             _txtControllerName = new RoundedTextBox();
-            _txtControllerName.Location = new Point(16, 14);
-            _txtControllerName.Size = new Size(344, 36);
+            _txtControllerName.Location = new Point(16, 12);
+            _txtControllerName.Size = new Size(380, 34);
+            _txtControllerName.Padding = new Padding(12, 6, 12, 5);
             _txtControllerName.ValueTextChanged += OnAnyProfileInputChanged;
-            headerCard.Controls.Add(_txtControllerName);
+            _headerCard.Controls.Add(_txtControllerName);
 
             _btnSaveProfile = new ModernButton();
             _btnSaveProfile.Text = "Guardado ✓";
             _btnSaveProfile.Variant = ModernButtonVariant.Secondary;
-            _btnSaveProfile.Location = new Point(372, 14);
-            _btnSaveProfile.Size = new Size(146, 36);
+            _btnSaveProfile.Location = new Point(408, 12);
+            _btnSaveProfile.Size = new Size(148, 34);
             _btnSaveProfile.Click += OnSaveProfileClick;
-            headerCard.Controls.Add(_btnSaveProfile);
+            _headerCard.Controls.Add(_btnSaveProfile);
 
             BuildMoreActionsMenu();
             _btnMoreActions = new ModernButton();
             _btnMoreActions.Text = "⋯";
             _btnMoreActions.Variant = ModernButtonVariant.Secondary;
             _btnMoreActions.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
-            _btnMoreActions.Location = new Point(526, 14);
-            _btnMoreActions.Size = new Size(42, 36);
+            _btnMoreActions.Location = new Point(564, 12);
+            _btnMoreActions.Size = new Size(42, 34);
             _btnMoreActions.Click += delegate
             {
                 if (_editingProfile != null)
@@ -723,21 +755,20 @@ namespace DualSenseHub
                 }
                 _moreActionsMenu.Show(_btnMoreActions, new Point(0, _btnMoreActions.Height + 4));
             };
-            headerCard.Controls.Add(_btnMoreActions);
+            _headerCard.Controls.Add(_btnMoreActions);
 
             _lblStatusBanner = new Label();
             _lblStatusBanner.Text = "Selecciona o conecta un mando";
             _lblStatusBanner.ForeColor = UiTheme.TextSecondary;
-            _lblStatusBanner.Font = new Font("Segoe UI", 8.9f);
-            _lblStatusBanner.Location = new Point(16, 58);
+            _lblStatusBanner.Font = new Font("Segoe UI", 8.8f);
+            _lblStatusBanner.Location = new Point(16, 54);
             _lblStatusBanner.Size = new Size(650, 20);
             _lblStatusBanner.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            headerCard.Controls.Add(_lblStatusBanner);
+            _headerCard.Controls.Add(_lblStatusBanner);
 
-            // Barra de 4 pestanas del mando (Jugar, Luces, Gatillos, Monitor)
             Panel navHost = new Panel();
             navHost.Dock = DockStyle.Top;
-            navHost.Height = 56;
+            navHost.Height = 50;
             navHost.BackColor = UiTheme.BgCanvas;
             _controllerActiveHost.Controls.Add(navHost);
             navHost.BringToFront();
@@ -745,8 +776,8 @@ namespace DualSenseHub
             _tabsController = new ModernSegmented();
             _tabsController.Items = new string[] { "Jugar", "Luces", "Gatillos", "Monitor" };
             _tabsController.AccentActive = true;
-            _tabsController.Location = new Point(0, 12);
-            _tabsController.Size = new Size(472, 36);
+            _tabsController.Location = new Point(0, 9);
+            _tabsController.Size = new Size(520, 34);
             _tabsController.SelectedIndex = 0;
             _tabsController.SelectedIndexChanged += delegate
             {
@@ -754,34 +785,213 @@ namespace DualSenseHub
             };
             navHost.Controls.Add(_tabsController);
 
-            // Contenedor de contenido de las 4 pestanas
-            Panel contentHost = new Panel();
-            contentHost.Dock = DockStyle.Fill;
-            contentHost.BackColor = UiTheme.BgCanvas;
-            _controllerActiveHost.Controls.Add(contentHost);
-            contentHost.BringToFront();
+            _contentHost = new Panel();
+            _contentHost.Dock = DockStyle.Fill;
+            _contentHost.BackColor = UiTheme.BgCanvas;
+            _contentHost.Resize += delegate { UpdateResponsiveLayout(); };
+            _controllerActiveHost.Controls.Add(_contentHost);
+            _contentHost.BringToFront();
 
-            _panelPlay = CreateTabPanel(contentHost);
-            _panelLights = CreateTabPanel(contentHost);
-            _panelTriggers = CreateTabPanel(contentHost);
-            _panelMonitor = CreateTabPanel(contentHost);
+            _panelPlay = CreateTabPanel(_contentHost);
+            _panelLights = CreateTabPanel(_contentHost);
+            _panelTriggers = CreateTabPanel(_contentHost);
+            _panelMonitor = CreateTabPanel(_contentHost);
 
-            BuildPlaySection(_panelPlay);
-            BuildLightsSection(_panelLights);
-            BuildTriggersSection(_panelTriggers);
-            BuildMonitorSection(_panelMonitor);
+            BuildPlaySection(_panelPlay.ContentPanel);
+            BuildLightsSection(_panelLights.ContentPanel);
+            BuildTriggersSection(_panelTriggers.ContentPanel);
+            BuildMonitorSection(_panelMonitor.ContentPanel);
             SwitchControllerTab(0);
         }
 
-        private static Panel CreateTabPanel(Panel host)
+        private static DarkScrollPanel CreateTabPanel(Panel host)
         {
-            Panel p = new Panel();
+            DarkScrollPanel p = new DarkScrollPanel();
             p.Dock = DockStyle.Fill;
-            p.AutoScroll = true;
-            p.BackColor = UiTheme.BgCanvas;
-            p.Padding = new Padding(0, 6, 4, 8);
             host.Controls.Add(p);
             return p;
+        }
+
+        private DarkScrollPanel GetActiveScrollPanel()
+        {
+            if (_selectedTabIndex == 1) return _panelLights;
+            if (_selectedTabIndex == 2) return _panelTriggers;
+            if (_selectedTabIndex == 3) return _panelMonitor;
+            return _panelPlay;
+        }
+
+        private void UpdateResponsiveLayout()
+        {
+            if (_contentHost == null || _cardModes == null) return;
+
+            DarkScrollPanel activeScroll = GetActiveScrollPanel();
+            if (activeScroll != null)
+            {
+                activeScroll.UpdateScrollBounds();
+            }
+
+            // Ancho exacto disponible dentro del panel derecho (descontando solo el scrollbar fino oscuro si aplica)
+            int totalW = Math.Max(580, _contentHost.ClientSize.Width);
+            int reserve = (activeScroll != null && activeScroll.NeedsScroll) ? 14 : 0;
+            int cardW = Math.Max(560, totalW - reserve);
+
+            // Cabecera y barra de pestanas alineadas en la misma rejilla derecha
+            if (_headerCard != null && _headerCard.Width > 200)
+            {
+                int hw = Math.Max(560, _headerCard.Width);
+                _btnMoreActions.Location = new Point(hw - 58, 12);
+                _btnSaveProfile.Location = new Point(hw - 214, 12);
+                _txtControllerName.Width = Math.Max(200, hw - 242);
+            }
+            if (_tabsController != null)
+            {
+                _tabsController.Width = Math.Min(540, totalW);
+            }
+
+            // Pestana Jugar
+            if (_cardModes != null && _cardGuard != null)
+            {
+                _cardModes.Width = cardW;
+                _cardGuard.Width = cardW;
+                int gap = 12;
+                int mW = (cardW - 36 - gap * 2) / 3;
+                for (int i = 0; i < 3; i++)
+                {
+                    if (_modeCards[i] != null)
+                    {
+                        _modeCards[i].Location = new Point(18 + i * (mW + gap), 64);
+                        _modeCards[i].Width = mW;
+                    }
+                }
+                _chkAutoHidHide.Width = cardW - 36;
+                _chkGameRumble.Width = cardW - 36;
+                _btnActivateHidHide.Location = new Point(cardW - 194, 128);
+                _lblPlayStatus.Width = Math.Max(260, cardW - 224);
+                _panelPlay.UpdateScrollBounds();
+            }
+
+            // Pestana Luces
+            if (_cardLightMain != null && _cardLightSecondary != null)
+            {
+                _cardLightMain.Width = cardW;
+                _cardLightSecondary.Width = cardW;
+                _heroLightPreview.Width = cardW - 36;
+                int swatchesW = 8 * 27 - 5;
+                _segLightbarMode.Width = Math.Max(290, cardW - 36 - swatchesW - 14);
+                int swStartX = 18 + _segLightbarMode.Width + 14;
+                for (int i = 0; i < _swatchBtns.Length; i++)
+                {
+                    if (_swatchBtns[i] != null) _swatchBtns[i].Location = new Point(swStartX + i * 27, 181);
+                }
+                _hueBar.Width = cardW - 36;
+                _btnColorPicker.Location = new Point(cardW - 172, 268);
+                _pnlFineRgbArea.Width = cardW - 36;
+                int sldW = Math.Max(260, _pnlFineRgbArea.Width - 122);
+                _trkR.Width = sldW; _lblRVal.Location = new Point(74 + sldW, 4);
+                _trkG.Width = sldW; _lblGVal.Location = new Point(74 + sldW, 34);
+                _trkB.Width = sldW; _lblBVal.Location = new Point(74 + sldW, 64);
+                _chkCalibrateLed.Width = _pnlFineRgbArea.Width;
+
+                // LEDs secundarios con separador vertical limpio
+                _sepSecondaryLeds.Location = new Point(290, 62);
+                int rightStart = 304;
+                int rightArea = Math.Max(300, cardW - rightStart - 18);
+                int segW = (rightArea - 14) / 2;
+                _lblBrightnessCaption.Location = new Point(rightStart, 58);
+                _lblBrightnessCaption.Width = segW;
+                _segLedBrightness.Location = new Point(rightStart, 78);
+                _segLedBrightness.Width = segW;
+                _lblMuteCaption.Location = new Point(rightStart + segW + 14, 58);
+                _lblMuteCaption.Width = segW;
+                _segMuteLed.Location = new Point(rightStart + segW + 14, 78);
+                _segMuteLed.Width = segW;
+                _lblSecondaryNote.Width = cardW - 36;
+                _panelLights.UpdateScrollBounds();
+            }
+
+            // Pestana Gatillos
+            if (_cardTriggersMain != null && _cardRumble != null)
+            {
+                _cardTriggersMain.Width = cardW;
+                _cardRumble.Width = cardW;
+                _btnResetTrigs.Location = new Point(cardW - 182, 60);
+                int blkW = cardW - 36;
+                // Alinear columna derecha de valores (R2, L2 y Prueba de vibracion) exactamente igual
+                int valColXInBlk = blkW - 56;
+                ResizeTriggerBlock(_pnlR2Block, _segR2Mode, _trkR2P1, _trkR2P2, _trkR2P3, _lblR2P1Val, _lblR2P2Val, _lblR2P3Val, blkW, valColXInBlk);
+                ResizeTriggerBlock(_pnlL2Block, _segL2Mode, _trkL2P1, _trkL2P2, _trkL2P3, _lblL2P1Val, _lblL2P2Val, _lblL2P3Val, blkW, valColXInBlk);
+
+                int valColXInCard = cardW - 18 - 56;
+                int mSldW = Math.Max(260, valColXInCard - 148 - 8);
+                _trkMotorLeft.Location = new Point(148, 60);
+                _trkMotorLeft.Width = mSldW;
+                _lblMotorLeftVal.Location = new Point(valColXInCard, 62);
+                _trkMotorRight.Location = new Point(148, 92);
+                _trkMotorRight.Width = mSldW;
+                _lblMotorRightVal.Location = new Point(valColXInCard, 94);
+                _panelTriggers.UpdateScrollBounds();
+            }
+
+            // Pestana Monitor
+            if (_cardBat != null && _cardLive != null)
+            {
+                _cardBat.Width = cardW;
+                _cardLive.Width = cardW;
+                _lblBatteryText.Width = Math.Max(220, cardW - 254);
+                _pnlLiveCanvas.Width = cardW - 36;
+                _lblButtonsLive.Width = cardW - 36;
+                _lblImuLive.Width = cardW - 36;
+                _lblAudioStatus.Location = new Point(Math.Max(320, cardW - 280), 96);
+                _lblAudioStatus.Width = 262;
+                _panelMonitor.UpdateScrollBounds();
+            }
+        }
+
+        private static void ResizeTriggerBlock(
+            RoundedCard blk, ModernSegmented seg,
+            ModernSlider t1, ModernSlider t2, ModernSlider t3,
+            Label v1, Label v2, Label v3, int blkW, int valColX)
+        {
+            if (blk == null) return;
+            blk.Width = blkW;
+            seg.Width = Math.Max(300, blkW - 144);
+            int sldW = Math.Max(240, valColX - 130 - 8);
+            t1.Location = new Point(130, 48); t1.Width = sldW; v1.Location = new Point(valColX, 50);
+            t2.Location = new Point(130, 76); t2.Width = sldW; v2.Location = new Point(valColX, 78);
+            t3.Location = new Point(130, 104); t3.Width = sldW; v3.Location = new Point(valColX, 106);
+        }
+
+        private void UpdateDiscoverLayout()
+        {
+            if (_viewDiscover == null || _cardDiscoverSearch == null) return;
+            int w = _viewDiscover.ClientSize.Width;
+            int h = _viewDiscover.ClientSize.Height;
+            if (w < 300 || h < 260) return;
+
+            _lblDiscoverTitle.Location = new Point(0, 2);
+            _lblDiscoverTitle.Size = new Size(w, 30);
+
+            _lblDiscoverSub.Location = new Point(0, 34);
+            _lblDiscoverSub.Size = new Size(w, 36);
+
+            int cardTop = 78;
+            int cardH = Math.Max(260, h - cardTop);
+            _cardDiscoverSearch.Location = new Point(0, cardTop);
+            _cardDiscoverSearch.Size = new Size(w, cardH);
+
+            int btnY = cardH - 52;
+            int statusY = btnY - 34;
+            int listH = Math.Max(120, statusY - 68 - 10);
+
+            _lstDiscover.Location = new Point(18, 68);
+            _lstDiscover.Size = new Size(Math.Max(260, w - 36), listH);
+
+            _lblDiscoverStatus.Location = new Point(18, statusY);
+            _lblDiscoverStatus.Size = new Size(Math.Max(260, w - 36), 28);
+
+            _btnDiscoverPair.Location = new Point(18, btnY);
+            _btnDiscoverRemove.Location = new Point(226, btnY);
+            _btnDiscoverWinBt.Location = new Point(Math.Max(426, w - 198), btnY);
         }
 
         private void ShowDiscoverView()
@@ -789,6 +999,7 @@ namespace DualSenseHub
             _isDiscoverViewActive = true;
             _viewController.Visible = false;
             _viewDiscover.Visible = true;
+            UpdateDiscoverLayout();
             _btnNavDiscover.Invalidate();
             _lstControllers.Invalidate();
             UpdateAuthListenerState();
@@ -806,6 +1017,7 @@ namespace DualSenseHub
             _btnNavDiscover.Invalidate();
             _lstControllers.Invalidate();
             UpdateAuthListenerState();
+            UpdateResponsiveLayout();
         }
 
         private void SwitchControllerTab(int index)
@@ -816,14 +1028,19 @@ namespace DualSenseHub
             _panelLights.Visible = (index == 1);
             _panelTriggers.Visible = (index == 2);
             _panelMonitor.Visible = (index == 3);
+            UpdateResponsiveLayout();
         }
 
         private void BuildMoreActionsMenu()
         {
             _moreActionsMenu = new ContextMenuStrip();
+            _moreActionsMenu.Renderer = new DarkMenuRenderer();
+            _moreActionsMenu.BackColor = UiTheme.BgSurface;
+            _moreActionsMenu.ForeColor = UiTheme.TextPrimary;
 
             _menuAutoApply = new ToolStripMenuItem("Auto-aplicar perfil al conectar");
             _menuAutoApply.CheckOnClick = true;
+            _menuAutoApply.ForeColor = UiTheme.TextPrimary;
             _menuAutoApply.Click += delegate
             {
                 if (_editingProfile == null) return;
@@ -833,12 +1050,14 @@ namespace DualSenseHub
             _moreActionsMenu.Items.Add(_menuAutoApply);
 
             ToolStripMenuItem menuBtOff = new ToolStripMenuItem("Apagar mando (desconectar Bluetooth)");
+            menuBtOff.ForeColor = UiTheme.TextPrimary;
             menuBtOff.Click += OnDisconnectBtClick;
             _moreActionsMenu.Items.Add(menuBtOff);
 
             _moreActionsMenu.Items.Add(new ToolStripSeparator());
 
             ToolStripMenuItem menuDelete = new ToolStripMenuItem("Restablecer / Eliminar perfil");
+            menuDelete.ForeColor = UiTheme.TextPrimary;
             menuDelete.Click += OnDeleteProfileClick;
             _moreActionsMenu.Items.Add(menuDelete);
         }
@@ -846,12 +1065,12 @@ namespace DualSenseHub
         // ==================== PESTANA 1: JUGAR ====================
         private void BuildPlaySection(Panel parent)
         {
-            RoundedCard cardModes = new RoundedCard();
-            cardModes.CardTitle = "Modo de juego en Windows";
-            cardModes.CardSubtitle = "Elige cómo detectan los juegos este mando. Se guarda por dirección MAC.";
-            cardModes.Location = new Point(0, 4);
-            cardModes.Size = new Size(684, 214);
-            parent.Controls.Add(cardModes);
+            _cardModes = new RoundedCard();
+            _cardModes.CardTitle = "Modo de juego en Windows";
+            _cardModes.CardSubtitle = "Elige cómo detectan los juegos este mando. Se guarda por dirección MAC.";
+            _cardModes.Location = new Point(0, 4);
+            _cardModes.Size = new Size(684, 210);
+            parent.Controls.Add(_cardModes);
 
             string[] titles = new string[] { "Nativo PS5", "PlayStation (DS4)", "Xbox 360" };
             string[] descs = new string[]
@@ -870,8 +1089,8 @@ namespace DualSenseHub
                 string desc = descs[i];
 
                 DoubleBufferedPanel card = new DoubleBufferedPanel();
-                card.Location = new Point(18 + i * 220, 66);
-                card.Size = new Size(208, 130);
+                card.Location = new Point(18 + i * 220, 64);
+                card.Size = new Size(208, 128);
                 card.Cursor = Cursors.Hand;
                 card.MouseEnter += delegate { _hoverModeCard = idx; card.Invalidate(); };
                 card.MouseLeave += delegate { if (_hoverModeCard == idx) { _hoverModeCard = -1; card.Invalidate(); } };
@@ -903,10 +1122,13 @@ namespace DualSenseHub
                     {
                         g.FillEllipse(dot, 14, 17, 9, 9);
                     }
-                    using (Font fTitle = new Font("Segoe UI", 9.8f, FontStyle.Bold))
+                    using (Font fTitle = new Font("Segoe UI", 9.6f, FontStyle.Bold))
                     using (SolidBrush bTitle = new SolidBrush(UiTheme.TextPrimary))
+                    using (StringFormat sfTitle = new StringFormat())
                     {
-                        g.DrawString(title, fTitle, bTitle, 29, 12);
+                        sfTitle.Trimming = StringTrimming.EllipsisCharacter;
+                        sfTitle.FormatFlags = StringFormatFlags.NoWrap;
+                        g.DrawString(title, fTitle, bTitle, new RectangleF(28, 12, card.Width - 92, 20), sfTitle);
                     }
 
                     if (selected)
@@ -944,19 +1166,19 @@ namespace DualSenseHub
                     }
                 };
                 _modeCards[idx] = card;
-                cardModes.Controls.Add(card);
+                _cardModes.Controls.Add(card);
             }
 
-            RoundedCard cardGuard = new RoundedCard();
-            cardGuard.CardTitle = "Protección anti-doble mando y vibración";
-            cardGuard.CardSubtitle = "HidHide oculta el DualSense físico al emular para que los juegos solo detecten 1 mando.";
-            cardGuard.Location = new Point(0, 232);
-            cardGuard.Size = new Size(684, 190);
-            parent.Controls.Add(cardGuard);
+            _cardGuard = new RoundedCard();
+            _cardGuard.CardTitle = "Protección anti-doble mando y vibración";
+            _cardGuard.CardSubtitle = "HidHide oculta el DualSense físico al emular para que los juegos solo detecten 1 mando.";
+            _cardGuard.Location = new Point(0, 228);
+            _cardGuard.Size = new Size(684, 166);
+            parent.Controls.Add(_cardGuard);
 
             _chkAutoHidHide = new ModernToggle();
             _chkAutoHidHide.Text = "Ocultar mando físico automáticamente con HidHide al emular";
-            _chkAutoHidHide.Location = new Point(18, 66);
+            _chkAutoHidHide.Location = new Point(18, 64);
             _chkAutoHidHide.Size = new Size(640, 28);
             _chkAutoHidHide.CheckedChanged += delegate
             {
@@ -969,11 +1191,11 @@ namespace DualSenseHub
                     RefreshPlayStatusUI();
                 }
             };
-            cardGuard.Controls.Add(_chkAutoHidHide);
+            _cardGuard.Controls.Add(_chkAutoHidHide);
 
             _chkGameRumble = new ModernToggle();
             _chkGameRumble.Text = "Reenviar vibración de juegos hacia los motores del DualSense";
-            _chkGameRumble.Location = new Point(18, 98);
+            _chkGameRumble.Location = new Point(18, 96);
             _chkGameRumble.Size = new Size(640, 28);
             _chkGameRumble.CheckedChanged += delegate
             {
@@ -981,21 +1203,21 @@ namespace DualSenseHub
                 _editingProfile.DisableGameRumble = !_chkGameRumble.Checked;
                 SetSaveDirty(true);
             };
-            cardGuard.Controls.Add(_chkGameRumble);
+            _cardGuard.Controls.Add(_chkGameRumble);
 
             _lblPlayStatus = new Label();
             _lblPlayStatus.Text = "Estado: Listo";
             _lblPlayStatus.ForeColor = UiTheme.TextSecondary;
             _lblPlayStatus.Font = new Font("Segoe UI", 8.8f);
-            _lblPlayStatus.Location = new Point(18, 136);
-            _lblPlayStatus.Size = new Size(460, 40);
-            cardGuard.Controls.Add(_lblPlayStatus);
+            _lblPlayStatus.Location = new Point(18, 132);
+            _lblPlayStatus.Size = new Size(460, 22);
+            _cardGuard.Controls.Add(_lblPlayStatus);
 
             _btnActivateHidHide = new ModernButton();
             _btnActivateHidHide.Text = "Activar HidHide (Admin)";
             _btnActivateHidHide.CustomFillColor = UiTheme.AccentAmber;
             _btnActivateHidHide.CustomTextColor = Color.FromArgb(16, 18, 22);
-            _btnActivateHidHide.Location = new Point(490, 134);
+            _btnActivateHidHide.Location = new Point(490, 128);
             _btnActivateHidHide.Size = new Size(176, 34);
             _btnActivateHidHide.Visible = false;
             _btnActivateHidHide.Click += delegate
@@ -1004,7 +1226,7 @@ namespace DualSenseHub
                 _manager.ApplyEmulationMode(_selectedMac, _editingProfile, true);
                 RefreshPlayStatusUI();
             };
-            cardGuard.Controls.Add(_btnActivateHidHide);
+            _cardGuard.Controls.Add(_btnActivateHidHide);
         }
 
         private void InvalidateModeCards()
@@ -1022,6 +1244,9 @@ namespace DualSenseHub
                 _lblPlayStatus.Text = "Selecciona un mando para configurar su modo de juego.";
                 _lblPlayStatus.ForeColor = UiTheme.TextSecondary;
                 _btnActivateHidHide.Visible = false;
+                _lblPlayStatus.Height = 22;
+                _cardGuard.Height = 166;
+                _panelPlay.UpdateScrollBounds();
                 return;
             }
 
@@ -1031,12 +1256,18 @@ namespace DualSenseHub
                 _lblPlayStatus.Text = "Mando desconectado. El modo seleccionado se activará al conectarlo.";
                 _lblPlayStatus.ForeColor = UiTheme.TextSecondary;
                 _btnActivateHidHide.Visible = false;
+                _lblPlayStatus.Height = 22;
+                _cardGuard.Height = 166;
+                _panelPlay.UpdateScrollBounds();
                 return;
             }
 
             _lblPlayStatus.Text = ac.EmulationStatusMessage;
             _lblPlayStatus.ForeColor = ac.HidHideNeedsAdmin ? UiTheme.AccentAmber : UiTheme.AccentGreen;
             _btnActivateHidHide.Visible = ac.HidHideNeedsAdmin;
+            _lblPlayStatus.Height = ac.HidHideNeedsAdmin ? 38 : 22;
+            _cardGuard.Height = ac.HidHideNeedsAdmin ? 182 : 166;
+            _panelPlay.UpdateScrollBounds();
         }
 
         // ==================== PESTANA 2: LUCES ====================
@@ -1046,40 +1277,29 @@ namespace DualSenseHub
             _cardLightMain.CardTitle = "Barra de luz RGB";
             _cardLightMain.CardSubtitle = "Vista previa en tiempo real, selector continuo de tono y efectos.";
             _cardLightMain.Location = new Point(0, 4);
-            _cardLightMain.Size = new Size(684, 326);
+            _cardLightMain.Size = new Size(684, 308);
             parent.Controls.Add(_cardLightMain);
 
             _heroLightPreview = new DualSenseHeroPreview();
-            _heroLightPreview.Location = new Point(18, 64);
-            _heroLightPreview.Size = new Size(648, 118);
+            _heroLightPreview.Location = new Point(18, 62);
+            _heroLightPreview.Size = new Size(648, 104);
             _cardLightMain.Controls.Add(_heroLightPreview);
 
             _segLightbarMode = new ModernSegmented();
             _segLightbarMode.Items = new string[] { "Color fijo", "Respiración", "Arcoíris", "Según batería" };
             _segLightbarMode.AccentActive = false;
-            _segLightbarMode.Location = new Point(18, 192);
+            _segLightbarMode.Location = new Point(18, 176);
             _segLightbarMode.Size = new Size(424, 34);
             _segLightbarMode.SelectedIndexChanged += OnAnyProfileInputChanged;
             _cardLightMain.Controls.Add(_segLightbarMode);
 
-            // 8 swatches circulares/redondeados
-            Color[] swatches = new Color[]
+            for (int i = 0; i < _swatchColors.Length; i++)
             {
-                Color.FromArgb(0, 100, 255),
-                Color.FromArgb(255, 0, 0),
-                Color.FromArgb(255, 0, 140),
-                Color.FromArgb(195, 0, 255),
-                Color.FromArgb(0, 225, 70),
-                Color.FromArgb(0, 220, 255),
-                Color.FromArgb(255, 115, 0),
-                Color.FromArgb(0, 0, 0)
-            };
-            for (int i = 0; i < swatches.Length; i++)
-            {
-                Color c = swatches[i];
+                Color c = _swatchColors[i];
+                bool isOffSwatch = (c.R == 0 && c.G == 0 && c.B == 0);
                 DoubleBufferedPanel sw = new DoubleBufferedPanel();
-                sw.Location = new Point(454 + i * 27, 196);
-                sw.Size = new Size(22, 26);
+                sw.Location = new Point(454 + i * 27, 181);
+                sw.Size = new Size(24, 24);
                 sw.Cursor = Cursors.Hand;
                 sw.BackColor = UiTheme.BgSurface;
                 sw.Paint += delegate(object sender, PaintEventArgs e)
@@ -1087,12 +1307,20 @@ namespace DualSenseHub
                     Graphics g = e.Graphics;
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.Clear(UiTheme.BgSurface);
-                    RectangleF r = new RectangleF(1f, 2f, 20f, 20f);
+                    bool isActive = (_trkR != null && _trkR.Value == c.R && _trkG.Value == c.G && _trkB.Value == c.B);
+                    RectangleF r = new RectangleF(1f, 1f, 21f, 21f);
                     using (SolidBrush br = new SolidBrush(c))
-                    using (Pen p = new Pen(UiTheme.BorderStrong, 1f))
+                    using (Pen p = new Pen(isActive ? Color.White : UiTheme.BorderStrong, isActive ? 1.8f : 1f))
                     {
                         UiGfx.FillRoundedRect(g, br, r, 6f);
                         UiGfx.DrawRoundedRect(g, p, r, 6f);
+                    }
+                    if (isOffSwatch)
+                    {
+                        using (Pen slash = new Pen(Color.FromArgb(220, 239, 68, 68), 1.7f))
+                        {
+                            g.DrawLine(slash, 5.5f, 17.5f, 17.5f, 5.5f);
+                        }
                     }
                 };
                 sw.Click += delegate
@@ -1106,6 +1334,7 @@ namespace DualSenseHub
                     _suppressUiEvents = false;
                     OnAnyProfileInputChanged(null, EventArgs.Empty);
                 };
+                _swatchBtns[i] = sw;
                 _cardLightMain.Controls.Add(sw);
             }
 
@@ -1113,13 +1342,13 @@ namespace DualSenseHub
             lblTone.Text = "Barra de tono (mueve hacia la derecha para morado → magenta → rojo):";
             lblTone.ForeColor = UiTheme.TextSecondary;
             lblTone.Font = new Font("Segoe UI", 8.4f);
-            lblTone.Location = new Point(18, 236);
-            lblTone.Size = new Size(648, 18);
+            lblTone.Location = new Point(18, 216);
+            lblTone.Size = new Size(648, 17);
             _cardLightMain.Controls.Add(lblTone);
 
             _hueBar = new ModernHueBar();
-            _hueBar.Location = new Point(18, 256);
-            _hueBar.Size = new Size(648, 28);
+            _hueBar.Location = new Point(18, 235);
+            _hueBar.Size = new Size(648, 26);
             _hueBar.HueChanged += delegate
             {
                 if (_suppressUiEvents) return;
@@ -1139,9 +1368,11 @@ namespace DualSenseHub
             _btnToggleFineRgb = new ModernButton();
             _btnToggleFineRgb.Text = "▸ Ajuste fino RGB y calibración";
             _btnToggleFineRgb.Variant = ModernButtonVariant.Ghost;
+            _btnToggleFineRgb.NoRestBorder = true;
+            _btnToggleFineRgb.TextAlignment = StringAlignment.Near;
             _btnToggleFineRgb.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
-            _btnToggleFineRgb.Location = new Point(18, 294);
-            _btnToggleFineRgb.Size = new Size(254, 30);
+            _btnToggleFineRgb.Location = new Point(12, 268);
+            _btnToggleFineRgb.Size = new Size(256, 30);
             _btnToggleFineRgb.Click += delegate
             {
                 _isFineRgbExpanded = !_isFineRgbExpanded;
@@ -1153,27 +1384,26 @@ namespace DualSenseHub
             _btnColorPicker.Text = "Selector completo...";
             _btnColorPicker.Variant = ModernButtonVariant.Secondary;
             _btnColorPicker.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
-            _btnColorPicker.Location = new Point(512, 294);
+            _btnColorPicker.Location = new Point(512, 268);
             _btnColorPicker.Size = new Size(154, 30);
             _btnColorPicker.Click += OnColorPickerClick;
             _cardLightMain.Controls.Add(_btnColorPicker);
 
-            // Area colapsable de ajuste fino
             _pnlFineRgbArea = new Panel();
-            _pnlFineRgbArea.Location = new Point(18, 334);
-            _pnlFineRgbArea.Size = new Size(648, 152);
+            _pnlFineRgbArea.Location = new Point(18, 304);
+            _pnlFineRgbArea.Size = new Size(648, 130);
             _pnlFineRgbArea.BackColor = UiTheme.BgSurface;
             _pnlFineRgbArea.Visible = false;
             _cardLightMain.Controls.Add(_pnlFineRgbArea);
 
-            CreateRgbSliderRow(_pnlFineRgbArea, "Rojo (R)", UiTheme.AccentRed, 4, out _trkR, out _lblRVal);
-            CreateRgbSliderRow(_pnlFineRgbArea, "Verde (G)", UiTheme.AccentGreen, 38, out _trkG, out _lblGVal);
-            CreateRgbSliderRow(_pnlFineRgbArea, "Azul (B)", UiTheme.AccentBlue, 72, out _trkB, out _lblBVal);
+            CreateRgbSliderRow(_pnlFineRgbArea, "Rojo (R)", UiTheme.AccentRed, 2, out _trkR, out _lblRVal);
+            CreateRgbSliderRow(_pnlFineRgbArea, "Verde (G)", UiTheme.AccentGreen, 32, out _trkG, out _lblGVal);
+            CreateRgbSliderRow(_pnlFineRgbArea, "Azul (B)", UiTheme.AccentBlue, 62, out _trkB, out _lblBVal);
 
             _chkCalibrateLed = new ModernToggle();
             _chkCalibrateLed.Text = "Calibración real para LED DualSense (evita tinte azulado en morados)";
-            _chkCalibrateLed.Location = new Point(0, 114);
-            _chkCalibrateLed.Size = new Size(640, 28);
+            _chkCalibrateLed.Location = new Point(0, 98);
+            _chkCalibrateLed.Size = new Size(640, 26);
             _chkCalibrateLed.Checked = true;
             _chkCalibrateLed.CheckedChanged += OnAnyProfileInputChanged;
             _pnlFineRgbArea.Controls.Add(_chkCalibrateLed);
@@ -1182,9 +1412,17 @@ namespace DualSenseHub
             _cardLightSecondary = new RoundedCard();
             _cardLightSecondary.CardTitle = "LEDs secundarios";
             _cardLightSecondary.CardSubtitle = "5 LEDs de jugador bajo el touchpad y LED naranja del botón Mute.";
-            _cardLightSecondary.Location = new Point(0, 352);
-            _cardLightSecondary.Size = new Size(684, 150);
+            _cardLightSecondary.Location = new Point(0, 320);
+            _cardLightSecondary.Size = new Size(684, 146);
             parent.Controls.Add(_cardLightSecondary);
+
+            Label lblPlayerLedsCap = new Label();
+            lblPlayerLedsCap.Text = "LEDs de jugador (1–5)";
+            lblPlayerLedsCap.ForeColor = UiTheme.TextSecondary;
+            lblPlayerLedsCap.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            lblPlayerLedsCap.Location = new Point(18, 58);
+            lblPlayerLedsCap.Size = new Size(200, 16);
+            _cardLightSecondary.Controls.Add(lblPlayerLedsCap);
 
             for (int i = 0; i < 5; i++)
             {
@@ -1193,7 +1431,7 @@ namespace DualSenseHub
                 b.Text = (i + 1).ToString();
                 b.Variant = ModernButtonVariant.Secondary;
                 b.CornerRadius = 8;
-                b.Location = new Point(18 + i * 42, 66);
+                b.Location = new Point(18 + i * 42, 78);
                 b.Size = new Size(36, 34);
                 b.Click += delegate
                 {
@@ -1207,46 +1445,68 @@ namespace DualSenseHub
                 _cardLightSecondary.Controls.Add(b);
             }
 
-            ModernButton btnPlayerOff = new ModernButton();
-            btnPlayerOff.Text = "Off";
-            btnPlayerOff.Variant = ModernButtonVariant.Ghost;
-            btnPlayerOff.CornerRadius = 8;
-            btnPlayerOff.Location = new Point(232, 66);
-            btnPlayerOff.Size = new Size(46, 34);
-            btnPlayerOff.Click += delegate
+            _btnPlayerOff = new ModernButton();
+            _btnPlayerOff.Text = "Off";
+            _btnPlayerOff.Variant = ModernButtonVariant.Ghost;
+            _btnPlayerOff.CornerRadius = 8;
+            _btnPlayerOff.Location = new Point(232, 78);
+            _btnPlayerOff.Size = new Size(46, 34);
+            _btnPlayerOff.Click += delegate
             {
                 if (_editingProfile == null) return;
                 _editingProfile.PlayerLedsMask = 0x00;
                 UpdatePlayerLedButtonsVisual();
                 MarkUnsavedAndSend(true);
             };
-            _cardLightSecondary.Controls.Add(btnPlayerOff);
+            _cardLightSecondary.Controls.Add(_btnPlayerOff);
+
+            _sepSecondaryLeds = new Panel();
+            _sepSecondaryLeds.Location = new Point(290, 62);
+            _sepSecondaryLeds.Size = new Size(1, 50);
+            _sepSecondaryLeds.BackColor = UiTheme.BorderHairline;
+            _cardLightSecondary.Controls.Add(_sepSecondaryLeds);
+
+            _lblBrightnessCaption = new Label();
+            _lblBrightnessCaption.Text = "Brillo de LEDs";
+            _lblBrightnessCaption.ForeColor = UiTheme.TextSecondary;
+            _lblBrightnessCaption.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            _lblBrightnessCaption.Location = new Point(304, 58);
+            _lblBrightnessCaption.Size = new Size(168, 16);
+            _cardLightSecondary.Controls.Add(_lblBrightnessCaption);
 
             _segLedBrightness = new ModernSegmented();
             _segLedBrightness.Items = new string[] { "Alto", "Medio", "Bajo" };
             _segLedBrightness.AccentActive = false;
             _segLedBrightness.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
-            _segLedBrightness.Location = new Point(292, 66);
+            _segLedBrightness.Location = new Point(304, 78);
             _segLedBrightness.Size = new Size(172, 34);
             _segLedBrightness.SelectedIndexChanged += OnAnyProfileInputChanged;
             _cardLightSecondary.Controls.Add(_segLedBrightness);
 
+            _lblMuteCaption = new Label();
+            _lblMuteCaption.Text = "LED botón Mute";
+            _lblMuteCaption.ForeColor = UiTheme.TextSecondary;
+            _lblMuteCaption.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            _lblMuteCaption.Location = new Point(490, 58);
+            _lblMuteCaption.Size = new Size(180, 16);
+            _cardLightSecondary.Controls.Add(_lblMuteCaption);
+
             _segMuteLed = new ModernSegmented();
-            _segMuteLed.Items = new string[] { "Mute Off", "Fijo", "Pulso" };
+            _segMuteLed.Items = new string[] { "Off", "Fijo", "Pulso" };
             _segMuteLed.AccentActive = false;
             _segMuteLed.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
-            _segMuteLed.Location = new Point(476, 66);
-            _segMuteLed.Size = new Size(190, 34);
+            _segMuteLed.Location = new Point(490, 78);
+            _segMuteLed.Size = new Size(176, 34);
             _segMuteLed.SelectedIndexChanged += OnAnyProfileInputChanged;
             _cardLightSecondary.Controls.Add(_segMuteLed);
 
-            Label lblNote = new Label();
-            lblNote.Text = "Los 5 LEDs inferiores son blanco-azulados por hardware; apágalos ('Off') para apreciar morados puros.";
-            lblNote.ForeColor = UiTheme.TextMuted;
-            lblNote.Font = new Font("Segoe UI", 8.2f);
-            lblNote.Location = new Point(18, 114);
-            lblNote.Size = new Size(648, 20);
-            _cardLightSecondary.Controls.Add(lblNote);
+            _lblSecondaryNote = new Label();
+            _lblSecondaryNote.Text = "Los 5 LEDs inferiores son blanco-azulados por hardware; apágalos ('Off') para apreciar morados puros.";
+            _lblSecondaryNote.ForeColor = UiTheme.TextMuted;
+            _lblSecondaryNote.Font = new Font("Segoe UI", 8.2f);
+            _lblSecondaryNote.Location = new Point(18, 120);
+            _lblSecondaryNote.Size = new Size(648, 18);
+            _cardLightSecondary.Controls.Add(_lblSecondaryNote);
 
             UpdateLightsDisclosureLayout();
         }
@@ -1256,17 +1516,17 @@ namespace DualSenseHub
             Label lbl = new Label();
             lbl.Text = label;
             lbl.ForeColor = accent;
-            lbl.Font = new Font("Segoe UI", 9.2f, FontStyle.Bold);
-            lbl.Location = new Point(0, y + 3);
-            lbl.Size = new Size(80, 22);
+            lbl.Font = new Font("Segoe UI", 9.1f, FontStyle.Bold);
+            lbl.Location = new Point(0, y + 2);
+            lbl.Size = new Size(64, 22);
             host.Controls.Add(lbl);
 
             trk = new ModernSlider();
             trk.Minimum = 0;
             trk.Maximum = 255;
             trk.AccentColor = accent;
-            trk.Location = new Point(86, y);
-            trk.Size = new Size(506, 26);
+            trk.Location = new Point(68, y);
+            trk.Size = new Size(524, 24);
             trk.ValueChanged += OnAnyProfileInputChanged;
             host.Controls.Add(trk);
 
@@ -1284,8 +1544,9 @@ namespace DualSenseHub
         {
             _pnlFineRgbArea.Visible = _isFineRgbExpanded;
             _btnToggleFineRgb.Text = _isFineRgbExpanded ? "▾ Ocultar ajuste fino RGB" : "▸ Ajuste fino RGB y calibración";
-            _cardLightMain.Height = _isFineRgbExpanded ? 498 : 338;
-            _cardLightSecondary.Location = new Point(0, _cardLightMain.Bottom + 16);
+            _cardLightMain.Height = _isFineRgbExpanded ? 444 : 308;
+            _cardLightSecondary.Location = new Point(0, _cardLightMain.Bottom + 12);
+            if (_panelLights != null) _panelLights.UpdateScrollBounds();
         }
 
         // ==================== PESTANA 3: GATILLOS ====================
@@ -1295,22 +1556,22 @@ namespace DualSenseHub
             _cardTriggersMain.CardTitle = "Gatillos adaptativos";
             _cardTriggersMain.CardSubtitle = "Resistencia física, topes y retroceso en R2 y L2.";
             _cardTriggersMain.Location = new Point(0, 4);
-            _cardTriggersMain.Size = new Size(684, 270);
+            _cardTriggersMain.Size = new Size(684, 246);
             parent.Controls.Add(_cardTriggersMain);
 
             _chkLinkTriggers = new ModernToggle();
             _chkLinkTriggers.Text = "Sincronizar L2 y R2 con los mismos ajustes";
-            _chkLinkTriggers.Location = new Point(18, 64);
-            _chkLinkTriggers.Size = new Size(340, 28);
+            _chkLinkTriggers.Location = new Point(18, 62);
+            _chkLinkTriggers.Size = new Size(340, 26);
             _chkLinkTriggers.CheckedChanged += OnLinkTriggersChanged;
             _cardTriggersMain.Controls.Add(_chkLinkTriggers);
 
-            ModernButton btnResetTrigs = new ModernButton();
-            btnResetTrigs.Text = "Soltar ambos (Off)";
-            btnResetTrigs.Variant = ModernButtonVariant.Secondary;
-            btnResetTrigs.Location = new Point(502, 62);
-            btnResetTrigs.Size = new Size(164, 30);
-            btnResetTrigs.Click += delegate
+            _btnResetTrigs = new ModernButton();
+            _btnResetTrigs.Text = "Soltar ambos (Off)";
+            _btnResetTrigs.Variant = ModernButtonVariant.Secondary;
+            _btnResetTrigs.Location = new Point(502, 60);
+            _btnResetTrigs.Size = new Size(164, 30);
+            _btnResetTrigs.Click += delegate
             {
                 _suppressUiEvents = true;
                 _segR2Mode.SelectedIndex = 0;
@@ -1320,23 +1581,23 @@ namespace DualSenseHub
                 UpdateTriggerParamLabels(false);
                 OnAnyProfileInputChanged(null, EventArgs.Empty);
             };
-            _cardTriggersMain.Controls.Add(btnResetTrigs);
+            _cardTriggersMain.Controls.Add(_btnResetTrigs);
 
-            RoundedCard pnlR2 = new RoundedCard();
-            pnlR2.SurfaceColor = UiTheme.BgControl;
-            pnlR2.CornerRadius = 10;
-            pnlR2.Location = new Point(18, 102);
-            pnlR2.Size = new Size(648, 152);
-            _cardTriggersMain.Controls.Add(pnlR2);
+            _pnlR2Block = new RoundedCard();
+            _pnlR2Block.SurfaceColor = UiTheme.BgControl;
+            _pnlR2Block.CornerRadius = 10;
+            _pnlR2Block.Location = new Point(18, 98);
+            _pnlR2Block.Size = new Size(648, 134);
+            _cardTriggersMain.Controls.Add(_pnlR2Block);
 
-            BuildSingleTriggerControls(pnlR2, "Gatillo R2", true, out _segR2Mode, out _trkR2P1, out _trkR2P2, out _trkR2P3,
+            BuildSingleTriggerControls(_pnlR2Block, "Gatillo R2", true, out _segR2Mode, out _trkR2P1, out _trkR2P2, out _trkR2P3,
                 out _lblR2P1Name, out _lblR2P2Name, out _lblR2P3Name, out _lblR2P1Val, out _lblR2P2Val, out _lblR2P3Val);
 
             _pnlL2Block = new RoundedCard();
             _pnlL2Block.SurfaceColor = UiTheme.BgControl;
             _pnlL2Block.CornerRadius = 10;
-            _pnlL2Block.Location = new Point(18, 266);
-            _pnlL2Block.Size = new Size(648, 152);
+            _pnlL2Block.Location = new Point(18, 242);
+            _pnlL2Block.Size = new Size(648, 134);
             _cardTriggersMain.Controls.Add(_pnlL2Block);
 
             BuildSingleTriggerControls(_pnlL2Block, "Gatillo L2", false, out _segL2Mode, out _trkL2P1, out _trkL2P2, out _trkL2P3,
@@ -1345,14 +1606,14 @@ namespace DualSenseHub
             _cardRumble = new RoundedCard();
             _cardRumble.CardTitle = "Prueba de vibración";
             _cardRumble.CardSubtitle = "Comprueba los motores izquierdo y derecho en directo.";
-            _cardRumble.Location = new Point(0, 290);
-            _cardRumble.Size = new Size(684, 186);
+            _cardRumble.Location = new Point(0, 262);
+            _cardRumble.Size = new Size(684, 174);
             parent.Controls.Add(_cardRumble);
 
             Label lblML = new Label();
             lblML.Text = "Motor izquierdo:";
             lblML.ForeColor = UiTheme.TextSecondary;
-            lblML.Location = new Point(18, 66);
+            lblML.Location = new Point(18, 62);
             lblML.Size = new Size(124, 22);
             _cardRumble.Controls.Add(lblML);
 
@@ -1360,8 +1621,8 @@ namespace DualSenseHub
             _trkMotorLeft.Minimum = 0;
             _trkMotorLeft.Maximum = 255;
             _trkMotorLeft.AccentColor = UiTheme.AccentBlue;
-            _trkMotorLeft.Location = new Point(148, 64);
-            _trkMotorLeft.Size = new Size(462, 26);
+            _trkMotorLeft.Location = new Point(148, 60);
+            _trkMotorLeft.Size = new Size(462, 24);
             _trkMotorLeft.ValueChanged += OnRumbleSliderChanged;
             _cardRumble.Controls.Add(_trkMotorLeft);
 
@@ -1370,14 +1631,14 @@ namespace DualSenseHub
             _lblMotorLeftVal.ForeColor = UiTheme.TextPrimary;
             _lblMotorLeftVal.Font = new Font("Consolas", 9.2f, FontStyle.Bold);
             _lblMotorLeftVal.TextAlign = ContentAlignment.MiddleRight;
-            _lblMotorLeftVal.Location = new Point(620, 66);
+            _lblMotorLeftVal.Location = new Point(618, 62);
             _lblMotorLeftVal.Size = new Size(44, 22);
             _cardRumble.Controls.Add(_lblMotorLeftVal);
 
             Label lblMR = new Label();
             lblMR.Text = "Motor derecho:";
             lblMR.ForeColor = UiTheme.TextSecondary;
-            lblMR.Location = new Point(18, 100);
+            lblMR.Location = new Point(18, 94);
             lblMR.Size = new Size(124, 22);
             _cardRumble.Controls.Add(lblMR);
 
@@ -1385,8 +1646,8 @@ namespace DualSenseHub
             _trkMotorRight.Minimum = 0;
             _trkMotorRight.Maximum = 255;
             _trkMotorRight.AccentColor = UiTheme.AccentCyan;
-            _trkMotorRight.Location = new Point(148, 98);
-            _trkMotorRight.Size = new Size(462, 26);
+            _trkMotorRight.Location = new Point(148, 92);
+            _trkMotorRight.Size = new Size(462, 24);
             _trkMotorRight.ValueChanged += OnRumbleSliderChanged;
             _cardRumble.Controls.Add(_trkMotorRight);
 
@@ -1395,22 +1656,22 @@ namespace DualSenseHub
             _lblMotorRightVal.ForeColor = UiTheme.TextPrimary;
             _lblMotorRightVal.Font = new Font("Consolas", 9.2f, FontStyle.Bold);
             _lblMotorRightVal.TextAlign = ContentAlignment.MiddleRight;
-            _lblMotorRightVal.Location = new Point(620, 100);
+            _lblMotorRightVal.Location = new Point(618, 94);
             _lblMotorRightVal.Size = new Size(44, 22);
             _cardRumble.Controls.Add(_lblMotorRightVal);
 
             ModernButton btnSoft = new ModernButton();
             btnSoft.Text = "Pulso suave";
             btnSoft.Variant = ModernButtonVariant.Secondary;
-            btnSoft.Location = new Point(18, 138);
+            btnSoft.Location = new Point(18, 128);
             btnSoft.Size = new Size(134, 32);
             btnSoft.Click += delegate { TriggerTestRumblePulse(90, 110, 500); };
             _cardRumble.Controls.Add(btnSoft);
 
             ModernButton btnHard = new ModernButton();
             btnHard.Text = "Pulso fuerte";
-            btnHard.Variant = ModernButtonVariant.Primary;
-            btnHard.Location = new Point(162, 138);
+            btnHard.Variant = ModernButtonVariant.Secondary;
+            btnHard.Location = new Point(162, 128);
             btnHard.Size = new Size(134, 32);
             btnHard.Click += delegate { TriggerTestRumblePulse(210, 210, 500); };
             _cardRumble.Controls.Add(btnHard);
@@ -1418,7 +1679,7 @@ namespace DualSenseHub
             ModernButton btnStop = new ModernButton();
             btnStop.Text = "Detener";
             btnStop.Variant = ModernButtonVariant.Danger;
-            btnStop.Location = new Point(306, 138);
+            btnStop.Location = new Point(306, 128);
             btnStop.Size = new Size(112, 32);
             btnStop.Click += delegate
             {
@@ -1440,8 +1701,9 @@ namespace DualSenseHub
         {
             bool showL2 = !_chkLinkTriggers.Checked;
             _pnlL2Block.Visible = showL2;
-            _cardTriggersMain.Height = showL2 ? 436 : 272;
-            _cardRumble.Location = new Point(0, _cardTriggersMain.Bottom + 16);
+            _cardTriggersMain.Height = showL2 ? 390 : 246;
+            _cardRumble.Location = new Point(0, _cardTriggersMain.Bottom + 12);
+            if (_panelTriggers != null) _panelTriggers.UpdateScrollBounds();
         }
 
         private void BuildSingleTriggerControls(
@@ -1454,16 +1716,16 @@ namespace DualSenseHub
             lblTitle.Text = title;
             lblTitle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             lblTitle.ForeColor = UiTheme.TextPrimary;
-            lblTitle.Location = new Point(14, 14);
-            lblTitle.Size = new Size(106, 24);
+            lblTitle.Location = new Point(14, 13);
+            lblTitle.Size = new Size(106, 22);
             grp.Controls.Add(lblTitle);
 
             segMode = new ModernSegmented();
             segMode.Items = new string[] { "Apagado", "Continuo", "Disparo", "Vibración" };
             segMode.AccentActive = false;
             segMode.Font = new Font("Segoe UI", 8.4f, FontStyle.Bold);
-            segMode.Location = new Point(128, 10);
-            segMode.Size = new Size(504, 32);
+            segMode.Location = new Point(128, 9);
+            segMode.Size = new Size(504, 30);
             segMode.SelectedIndexChanged += delegate
             {
                 UpdateTriggerParamLabels(isRight);
@@ -1471,9 +1733,9 @@ namespace DualSenseHub
             };
             grp.Controls.Add(segMode);
 
-            CreateTriggerParamRow(grp, 52, out n1, out t1, out v1);
-            CreateTriggerParamRow(grp, 84, out n2, out t2, out v2);
-            CreateTriggerParamRow(grp, 116, out n3, out t3, out v3);
+            CreateTriggerParamRow(grp, 48, out n1, out t1, out v1);
+            CreateTriggerParamRow(grp, 76, out n2, out t2, out v2);
+            CreateTriggerParamRow(grp, 104, out n3, out t3, out v3);
         }
 
         private void CreateTriggerParamRow(Panel grp, int y, out Label nameLbl, out ModernSlider trk, out Label valLbl)
@@ -1482,14 +1744,14 @@ namespace DualSenseHub
             nameLbl.Text = "Inicio:";
             nameLbl.ForeColor = UiTheme.TextSecondary;
             nameLbl.Location = new Point(14, y + 2);
-            nameLbl.Size = new Size(108, 22);
+            nameLbl.Size = new Size(108, 20);
             grp.Controls.Add(nameLbl);
 
             trk = new ModernSlider();
             trk.Minimum = 0;
             trk.Maximum = 255;
             trk.AccentColor = UiTheme.AccentBlue;
-            trk.Location = new Point(128, y);
+            trk.Location = new Point(130, y);
             trk.Size = new Size(454, 24);
             trk.ValueChanged += OnAnyProfileInputChanged;
             grp.Controls.Add(trk);
@@ -1499,34 +1761,34 @@ namespace DualSenseHub
             valLbl.ForeColor = UiTheme.TextPrimary;
             valLbl.Font = new Font("Consolas", 9f, FontStyle.Bold);
             valLbl.TextAlign = ContentAlignment.MiddleRight;
-            valLbl.Location = new Point(588, y + 2);
-            valLbl.Size = new Size(44, 22);
+            valLbl.Location = new Point(592, y + 2);
+            valLbl.Size = new Size(44, 20);
             grp.Controls.Add(valLbl);
         }
 
         // ==================== PESTANA 4: MONITOR ====================
         private void BuildMonitorSection(Panel parent)
         {
-            RoundedCard cardBat = new RoundedCard();
-            cardBat.CardTitle = "Estado del hardware";
-            cardBat.CardSubtitle = "Nivel de batería, versión de firmware y accesorios.";
-            cardBat.Location = new Point(0, 4);
-            cardBat.Size = new Size(684, 128);
-            parent.Controls.Add(cardBat);
+            _cardBat = new RoundedCard();
+            _cardBat.CardTitle = "Estado del hardware";
+            _cardBat.CardSubtitle = "Nivel de batería, versión de firmware y accesorios.";
+            _cardBat.Location = new Point(0, 4);
+            _cardBat.Size = new Size(684, 128);
+            parent.Controls.Add(_cardBat);
 
             _pnlBatteryBar = new DoubleBufferedPanel();
-            _pnlBatteryBar.Location = new Point(18, 64);
-            _pnlBatteryBar.Size = new Size(206, 22);
+            _pnlBatteryBar.Location = new Point(18, 62);
+            _pnlBatteryBar.Size = new Size(208, 24);
             _pnlBatteryBar.Paint += OnPaintBatteryBar;
-            cardBat.Controls.Add(_pnlBatteryBar);
+            _cardBat.Controls.Add(_pnlBatteryBar);
 
             _lblBatteryText = new Label();
             _lblBatteryText.Text = "Batería: --%";
             _lblBatteryText.ForeColor = UiTheme.TextPrimary;
             _lblBatteryText.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
-            _lblBatteryText.Location = new Point(236, 63);
-            _lblBatteryText.Size = new Size(430, 22);
-            cardBat.Controls.Add(_lblBatteryText);
+            _lblBatteryText.Location = new Point(238, 63);
+            _lblBatteryText.Size = new Size(428, 22);
+            _cardBat.Controls.Add(_lblBatteryText);
 
             _lblFirmwareText = new Label();
             _lblFirmwareText.Text = "Firmware: --";
@@ -1534,36 +1796,37 @@ namespace DualSenseHub
             _lblFirmwareText.Font = new Font("Segoe UI", 8.5f);
             _lblFirmwareText.Location = new Point(18, 96);
             _lblFirmwareText.Size = new Size(370, 20);
-            cardBat.Controls.Add(_lblFirmwareText);
+            _cardBat.Controls.Add(_lblFirmwareText);
 
             _lblAudioStatus = new Label();
             _lblAudioStatus.Text = "Jack 3.5mm / Mic: --";
             _lblAudioStatus.ForeColor = UiTheme.TextSecondary;
             _lblAudioStatus.Font = new Font("Segoe UI", 8.5f);
-            _lblAudioStatus.Location = new Point(398, 96);
-            _lblAudioStatus.Size = new Size(268, 20);
-            cardBat.Controls.Add(_lblAudioStatus);
+            _lblAudioStatus.TextAlign = ContentAlignment.MiddleRight;
+            _lblAudioStatus.Location = new Point(404, 96);
+            _lblAudioStatus.Size = new Size(262, 20);
+            _cardBat.Controls.Add(_lblAudioStatus);
 
-            RoundedCard cardLive = new RoundedCard();
-            cardLive.CardTitle = "Telemetría en vivo";
-            cardLive.CardSubtitle = "Joysticks, gatillos, panel táctil y sensores de movimiento.";
-            cardLive.Location = new Point(0, 148);
-            cardLive.Size = new Size(684, 336);
-            parent.Controls.Add(cardLive);
+            _cardLive = new RoundedCard();
+            _cardLive.CardTitle = "Telemetría en vivo";
+            _cardLive.CardSubtitle = "Joysticks, gatillos, panel táctil y sensores de movimiento.";
+            _cardLive.Location = new Point(0, 144);
+            _cardLive.Size = new Size(684, 336);
+            parent.Controls.Add(_cardLive);
 
             _pnlLiveCanvas = new DoubleBufferedPanel();
             _pnlLiveCanvas.Location = new Point(18, 60);
             _pnlLiveCanvas.Size = new Size(648, 202);
             _pnlLiveCanvas.BackColor = UiTheme.BgSurface;
             _pnlLiveCanvas.Paint += OnPaintLiveCanvas;
-            cardLive.Controls.Add(_pnlLiveCanvas);
+            _cardLive.Controls.Add(_pnlLiveCanvas);
 
             _lblButtonsLive = new Label();
             _lblButtonsLive.Text = "Botones: --";
             _lblButtonsLive.ForeColor = UiTheme.TextPrimary;
             _lblButtonsLive.Location = new Point(18, 272);
             _lblButtonsLive.Size = new Size(648, 22);
-            cardLive.Controls.Add(_lblButtonsLive);
+            _cardLive.Controls.Add(_lblButtonsLive);
 
             _lblImuLive = new Label();
             _lblImuLive.Text = "IMU: Gyro (0, 0, 0) | Accel (0, 0, 0)";
@@ -1571,33 +1834,32 @@ namespace DualSenseHub
             _lblImuLive.Font = new Font("Segoe UI", 8.5f);
             _lblImuLive.Location = new Point(18, 298);
             _lblImuLive.Size = new Size(648, 22);
-            cardLive.Controls.Add(_lblImuLive);
+            _cardLive.Controls.Add(_lblImuLive);
         }
 
         // ==================== SECCION GLOBAL: BUSCAR MANDOS ====================
         private void BuildDiscoverWorkspace(Panel parent)
         {
-            Label lblTitle = new Label();
-            lblTitle.Text = "Buscar y emparejar mandos";
-            lblTitle.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
-            lblTitle.ForeColor = UiTheme.TextPrimary;
-            lblTitle.Location = new Point(0, 2);
-            lblTitle.Size = new Size(560, 32);
-            parent.Controls.Add(lblTitle);
+            _lblDiscoverTitle = new Label();
+            _lblDiscoverTitle.Text = "Buscar y emparejar mandos";
+            _lblDiscoverTitle.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
+            _lblDiscoverTitle.ForeColor = UiTheme.TextPrimary;
+            _lblDiscoverTitle.Location = new Point(0, 2);
+            _lblDiscoverTitle.Size = new Size(680, 30);
+            parent.Controls.Add(_lblDiscoverTitle);
 
-            Label lblSub = new Label();
-            lblSub.Text = "Detecta mandos DualSense cercanos (Create + PS 3s), reconecta mandos guardados desemparejados o acepta solicitudes Bluetooth automáticamente.";
-            lblSub.Font = new Font("Segoe UI", 9f);
-            lblSub.ForeColor = UiTheme.TextSecondary;
-            lblSub.Location = new Point(0, 36);
-            lblSub.Size = new Size(700, 36);
-            parent.Controls.Add(lblSub);
+            _lblDiscoverSub = new Label();
+            _lblDiscoverSub.Text = "Detecta mandos DualSense cercanos (Create + PS 3s), reconecta mandos guardados desemparejados o acepta solicitudes Bluetooth automáticamente.";
+            _lblDiscoverSub.Font = new Font("Segoe UI", 9f);
+            _lblDiscoverSub.ForeColor = UiTheme.TextSecondary;
+            _lblDiscoverSub.Location = new Point(0, 34);
+            _lblDiscoverSub.Size = new Size(680, 36);
+            parent.Controls.Add(_lblDiscoverSub);
 
-            RoundedCard cardSearch = new RoundedCard();
-            cardSearch.Location = new Point(0, 80);
-            cardSearch.Size = new Size(700, 526);
-            cardSearch.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            parent.Controls.Add(cardSearch);
+            _cardDiscoverSearch = new RoundedCard();
+            _cardDiscoverSearch.Location = new Point(0, 78);
+            _cardDiscoverSearch.Size = new Size(680, 520);
+            parent.Controls.Add(_cardDiscoverSearch);
 
             _btnDiscoverScan = new ModernButton();
             _btnDiscoverScan.Text = "Buscar cercanos (~5s)";
@@ -1608,7 +1870,7 @@ namespace DualSenseHub
             {
                 RunDiscoverScanAsync(true, 4, "Buscando mandos Bluetooth cercanos (~5 segundos)...");
             };
-            cardSearch.Controls.Add(_btnDiscoverScan);
+            _cardDiscoverSearch.Controls.Add(_btnDiscoverScan);
 
             _chkDiscoverOnlyControllers = new ModernToggle();
             _chkDiscoverOnlyControllers.Text = "Solo mandos";
@@ -1616,7 +1878,7 @@ namespace DualSenseHub
             _chkDiscoverOnlyControllers.Location = new Point(220, 22);
             _chkDiscoverOnlyControllers.Size = new Size(146, 28);
             _chkDiscoverOnlyControllers.CheckedChanged += delegate { PopulateDiscoverList(); };
-            cardSearch.Controls.Add(_chkDiscoverOnlyControllers);
+            _cardDiscoverSearch.Controls.Add(_chkDiscoverOnlyControllers);
 
             _chkAutoAuthListen = new ModernToggle();
             _chkAutoAuthListen.Text = "Escucha automática";
@@ -1624,12 +1886,11 @@ namespace DualSenseHub
             _chkAutoAuthListen.Location = new Point(378, 22);
             _chkAutoAuthListen.Size = new Size(230, 28);
             _chkAutoAuthListen.CheckedChanged += delegate { UpdateAuthListenerState(); };
-            cardSearch.Controls.Add(_chkAutoAuthListen);
+            _cardDiscoverSearch.Controls.Add(_chkAutoAuthListen);
 
             _lstDiscover = new ListBox();
             _lstDiscover.Location = new Point(18, 68);
-            _lstDiscover.Size = new Size(664, 344);
-            _lstDiscover.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            _lstDiscover.Size = new Size(644, 344);
             _lstDiscover.BackColor = UiTheme.BgSurface;
             _lstDiscover.ForeColor = UiTheme.TextPrimary;
             _lstDiscover.BorderStyle = BorderStyle.None;
@@ -1637,47 +1898,43 @@ namespace DualSenseHub
             _lstDiscover.ItemHeight = 64;
             _lstDiscover.DrawItem += OnDrawDiscoverItem;
             _lstDiscover.SelectedIndexChanged += delegate { UpdateDiscoverActionButtons(); };
-            cardSearch.Controls.Add(_lstDiscover);
+            _cardDiscoverSearch.Controls.Add(_lstDiscover);
 
             _lblDiscoverStatus = new Label();
             _lblDiscoverStatus.Text = "Pulsa 'Buscar cercanos (~5s)' para detectar mandos disponibles.";
             _lblDiscoverStatus.ForeColor = UiTheme.TextSecondary;
             _lblDiscoverStatus.Font = new Font("Segoe UI", 8.8f);
-            _lblDiscoverStatus.Location = new Point(18, 424);
-            _lblDiscoverStatus.Size = new Size(664, 36);
-            _lblDiscoverStatus.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            cardSearch.Controls.Add(_lblDiscoverStatus);
+            _lblDiscoverStatus.Location = new Point(18, 434);
+            _lblDiscoverStatus.Size = new Size(644, 28);
+            _cardDiscoverSearch.Controls.Add(_lblDiscoverStatus);
 
             _btnDiscoverPair = new ModernButton();
             _btnDiscoverPair.Text = "Emparejar y conectar";
             _btnDiscoverPair.Variant = ModernButtonVariant.Success;
-            _btnDiscoverPair.Location = new Point(18, 470);
+            _btnDiscoverPair.Location = new Point(18, 468);
             _btnDiscoverPair.Size = new Size(196, 36);
-            _btnDiscoverPair.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _btnDiscoverPair.Click += OnDiscoverPairClick;
-            cardSearch.Controls.Add(_btnDiscoverPair);
+            _cardDiscoverSearch.Controls.Add(_btnDiscoverPair);
 
             _btnDiscoverRemove = new ModernButton();
             _btnDiscoverRemove.Text = "Olvidar / Desemparejar";
             _btnDiscoverRemove.Variant = ModernButtonVariant.Danger;
-            _btnDiscoverRemove.Location = new Point(226, 470);
+            _btnDiscoverRemove.Location = new Point(226, 468);
             _btnDiscoverRemove.Size = new Size(188, 36);
-            _btnDiscoverRemove.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _btnDiscoverRemove.Click += OnDiscoverRemoveClick;
-            cardSearch.Controls.Add(_btnDiscoverRemove);
+            _cardDiscoverSearch.Controls.Add(_btnDiscoverRemove);
 
-            ModernButton btnWinBt = new ModernButton();
-            btnWinBt.Text = "Bluetooth de Windows";
-            btnWinBt.Variant = ModernButtonVariant.Secondary;
-            btnWinBt.Location = new Point(502, 470);
-            btnWinBt.Size = new Size(180, 36);
-            btnWinBt.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-            btnWinBt.Click += delegate
+            _btnDiscoverWinBt = new ModernButton();
+            _btnDiscoverWinBt.Text = "Bluetooth de Windows";
+            _btnDiscoverWinBt.Variant = ModernButtonVariant.Secondary;
+            _btnDiscoverWinBt.Location = new Point(482, 468);
+            _btnDiscoverWinBt.Size = new Size(180, 36);
+            _btnDiscoverWinBt.Click += delegate
             {
                 try { Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }); }
                 catch { }
             };
-            cardSearch.Controls.Add(btnWinBt);
+            _cardDiscoverSearch.Controls.Add(_btnDiscoverWinBt);
 
             UpdateDiscoverActionButtons();
         }
@@ -1726,6 +1983,7 @@ namespace DualSenseHub
             _btnDiscoverPair.Enabled = !_discoverBusy && item != null;
             _btnDiscoverRemove.Enabled = !_discoverBusy && item != null && (item.IsAuthenticated || item.IsRemembered);
             _btnDiscoverScan.Enabled = !_discoverBusy;
+            _btnDiscoverScan.Text = _discoverBusy ? "Buscando..." : "Buscar cercanos (~5s)";
         }
 
         private void RunDiscoverScanAsync(bool issueInquiry, byte timeoutMult, string statusMsg)
@@ -2117,7 +2375,6 @@ namespace DualSenseHub
             }
             else
             {
-                // Si no hay ningun mando guardado aun, abrir directamente Buscar mandos
                 ShowDiscoverView();
             }
         }
@@ -2252,6 +2509,14 @@ namespace DualSenseHub
                 t1.Enabled = true; t2.Enabled = true; t3.Enabled = true;
             }
 
+            n1.ForeColor = t1.Enabled ? UiTheme.TextSecondary : UiTheme.TextMuted;
+            n2.ForeColor = t2.Enabled ? UiTheme.TextSecondary : UiTheme.TextMuted;
+            n3.ForeColor = t3.Enabled ? UiTheme.TextSecondary : UiTheme.TextMuted;
+
+            v1.ForeColor = t1.Enabled ? UiTheme.TextPrimary : UiTheme.TextMuted;
+            v2.ForeColor = t2.Enabled ? UiTheme.TextPrimary : UiTheme.TextMuted;
+            v3.ForeColor = t3.Enabled ? UiTheme.TextPrimary : UiTheme.TextMuted;
+
             v1.Text = t1.Value.ToString();
             v2.Text = t2.Value.ToString();
             v3.Text = t3.Value.ToString();
@@ -2265,6 +2530,10 @@ namespace DualSenseHub
             if (syncHueBar && _hueBar != null)
             {
                 _hueBar.Hue = ModernHueBar.RgbToHue((byte)_trkR.Value, (byte)_trkG.Value, (byte)_trkB.Value);
+            }
+            for (int i = 0; i < _swatchBtns.Length; i++)
+            {
+                if (_swatchBtns[i] != null) _swatchBtns[i].Invalidate();
             }
             UpdateHeroLightPreview();
         }
@@ -2387,14 +2656,18 @@ namespace DualSenseHub
             {
                 _btnSaveProfile.Variant = ModernButtonVariant.Primary;
                 _btnSaveProfile.CustomFillColor = Color.Empty;
+                _btnSaveProfile.CustomBorderColor = Color.Empty;
                 _btnSaveProfile.CustomTextColor = Color.Empty;
+                _btnSaveProfile.Cursor = Cursors.Hand;
                 _btnSaveProfile.Text = "Guardar cambios";
             }
             else
             {
                 _btnSaveProfile.Variant = ModernButtonVariant.Secondary;
-                _btnSaveProfile.CustomFillColor = Color.Empty;
+                _btnSaveProfile.CustomFillColor = UiTheme.BgSurfaceElevated;
+                _btnSaveProfile.CustomBorderColor = UiTheme.BorderHairline;
                 _btnSaveProfile.CustomTextColor = UiTheme.AccentGreen;
+                _btnSaveProfile.Cursor = Cursors.Default;
                 _btnSaveProfile.Text = "Guardado ✓";
             }
         }
@@ -2443,7 +2716,7 @@ namespace DualSenseHub
             {
                 DialogResult res = MessageBox.Show(
                     "Este mando está conectado. ¿Quieres restablecer su perfil guardado a valores predeterminados?",
-                    "DualSense Hub", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    AppVersion.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (res != DialogResult.Yes) return;
                 _store.DeleteProfile(_selectedMac);
                 ControllerProfile def = ControllerProfile.CreateDefaultForMac(_selectedMac);
@@ -2467,13 +2740,13 @@ namespace DualSenseHub
             ActiveController ac = _manager.GetActive(_selectedMac);
             if (ac == null || !ac.Info.IsBluetooth)
             {
-                MessageBox.Show("Esta acción solo aplica a mandos conectados por Bluetooth.", "DualSense Hub", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Esta acción solo aplica a mandos conectados por Bluetooth.", AppVersion.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
             if (!_manager.DisconnectBluetooth(_selectedMac))
             {
-                MessageBox.Show("Windows no permitió desconectar el enlace Bluetooth automáticamente. Puedes mantener pulsado el botón PS durante 10 segundos para apagarlo.", "DualSense Hub", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Windows no permitió desconectar el enlace Bluetooth automáticamente. Puedes mantener pulsado el botón PS durante 10 segundos para apagarlo.", AppVersion.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -2524,7 +2797,7 @@ namespace DualSenseHub
             ActiveController ac = _manager.GetActive(_selectedMac);
             if (ac == null)
             {
-                _lblStatusBanner.Text = string.Format("● Desconectado  ·  MAC {0}  ·  El perfil se aplicará automáticamente al conectar", _selectedMac);
+                _lblStatusBanner.Text = string.Format("● Sin conexión  ·  MAC {0}  ·  El perfil se aplicará automáticamente al conectar", _selectedMac);
                 _lblStatusBanner.ForeColor = UiTheme.TextSecondary;
             }
             else
@@ -2652,7 +2925,6 @@ namespace DualSenseHub
                 g.DrawString(item.Name, fName, bName, new RectangleF(card.X + 26f, card.Y + 9f, card.Width - 88f, 20f), sfName);
             }
 
-            // Bateria a color en esquina superior derecha
             if (item.IsConnected)
             {
                 string batText;
@@ -2682,12 +2954,11 @@ namespace DualSenseHub
                 }
             }
 
-            // Pill redondeado de modo (PS5 / DS4 / Xbox) en esquina inferior derecha
             string modeTag = FormatModeShort(item.EmulationMode);
-            RectangleF pillRect = new RectangleF(card.Right - 48f, card.Y + 35f, 38f, 18f);
+            RectangleF pillRect = new RectangleF(card.Right - 46f, card.Y + 35f, 36f, 18f);
             Color pillBg = string.Equals(modeTag, "PS5") ? UiTheme.BgControl : UiTheme.AccentBlue;
             using (SolidBrush pBr = new SolidBrush(pillBg))
-            using (Font fPill = new Font("Segoe UI", 7.2f, FontStyle.Bold))
+            using (Font fPill = new Font("Segoe UI", 7.1f, FontStyle.Bold))
             using (SolidBrush pTxt = new SolidBrush(UiTheme.TextPrimary))
             using (StringFormat sfPill = new StringFormat())
             {
@@ -2705,16 +2976,16 @@ namespace DualSenseHub
             }
             else
             {
-                sub = string.Format("Desconectado · {0}", item.MacAddress);
+                sub = string.Format("Offline · {0}", item.MacAddress);
             }
 
-            using (Font fSub = new Font("Segoe UI", 8f))
+            using (Font fSub = new Font("Segoe UI", 7.8f))
             using (SolidBrush bSub = new SolidBrush(UiTheme.TextSecondary))
             using (StringFormat sfSub = new StringFormat())
             {
                 sfSub.Trimming = StringTrimming.EllipsisCharacter;
                 sfSub.FormatFlags = StringFormatFlags.NoWrap;
-                g.DrawString(sub, fSub, bSub, new RectangleF(card.X + 26f, card.Y + 36f, card.Width - 80f, 18f), sfSub);
+                g.DrawString(sub, fSub, bSub, new RectangleF(card.X + 26f, card.Y + 36f, card.Width - 76f, 18f), sfSub);
             }
         }
 
@@ -2722,22 +2993,36 @@ namespace DualSenseHub
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(UiTheme.BgSurface);
-            RectangleF rect = new RectangleF(0.5f, 0.5f, _pnlBatteryBar.Width - 1.5f, _pnlBatteryBar.Height - 1.5f);
+
+            // Cuerpo estilo pila con borne derecho para que nunca parezca un TextBox vacio
+            RectangleF bodyRect = new RectangleF(0.5f, 1f, _pnlBatteryBar.Width - 8.5f, _pnlBatteryBar.Height - 2.5f);
+            RectangleF capRect = new RectangleF(bodyRect.Right + 1f, bodyRect.Y + 6f, 4.5f, bodyRect.Height - 12f);
 
             using (SolidBrush bg = new SolidBrush(UiTheme.BgInput))
-            using (Pen border = new Pen(UiTheme.BorderHairline))
+            using (Pen border = new Pen(UiTheme.BorderStrong, 1f))
+            using (SolidBrush capBr = new SolidBrush(UiTheme.BorderStrong))
             {
-                UiGfx.FillRoundedRect(g, bg, rect, 7f);
-                UiGfx.DrawRoundedRect(g, border, rect, 7f);
+                UiGfx.FillRoundedRect(g, bg, bodyRect, 6f);
+                UiGfx.DrawRoundedRect(g, border, bodyRect, 6f);
+                UiGfx.FillRoundedRect(g, capBr, capRect, 2f);
             }
 
             ActiveController ac = _manager.GetActive(_selectedMac);
-            if (ac == null) return;
+            if (ac == null)
+            {
+                DrawBatteryPlaceholder(g, bodyRect, "Sin señal");
+                return;
+            }
             DualSenseTelemetry t = ac.GetTelemetrySnapshot();
-            if (t.BatteryPercent < 0) return;
+            if (t.BatteryPercent < 0)
+            {
+                DrawBatteryPlaceholder(g, bodyRect, "Esperando...");
+                return;
+            }
 
-            float fillW = (float)Math.Round((rect.Width - 4f) * (t.BatteryPercent / 100.0));
+            float fillW = (float)Math.Round((bodyRect.Width - 4f) * (t.BatteryPercent / 100.0));
             Color fillColor = t.BatteryPercent >= 55 ? UiTheme.AccentGreen : (t.BatteryPercent >= 25 ? UiTheme.AccentAmber : UiTheme.AccentRed);
             if (t.ChargingState == 1) fillColor = UiTheme.AccentBlue;
 
@@ -2745,8 +3030,20 @@ namespace DualSenseHub
             {
                 using (SolidBrush br = new SolidBrush(fillColor))
                 {
-                    UiGfx.FillRoundedRect(g, br, new RectangleF(2.5f, 2.5f, fillW, rect.Height - 4f), 5f);
+                    UiGfx.FillRoundedRect(g, br, new RectangleF(bodyRect.X + 2f, bodyRect.Y + 2f, fillW, bodyRect.Height - 4f), 4f);
                 }
+            }
+        }
+
+        private static void DrawBatteryPlaceholder(Graphics g, RectangleF bodyRect, string txt)
+        {
+            using (Font f = new Font("Segoe UI", 7.8f, FontStyle.Bold))
+            using (SolidBrush b = new SolidBrush(UiTheme.TextMuted))
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(txt, f, b, bodyRect, sf);
             }
         }
 
@@ -2768,13 +3065,15 @@ namespace DualSenseHub
             ActiveController ac = _manager.GetActive(_selectedMac);
             DualSenseTelemetry t = ac != null ? ac.GetTelemetrySnapshot() : new DualSenseTelemetry();
 
-            DrawStickCircle(g, new Point(94, 96), 58, t.LeftX, t.LeftY, "Stick L");
-            DrawStickCircle(g, new Point(252, 96), 58, t.RightX, t.RightY, "Stick R");
+            int offsetX = Math.Max(0, (_pnlLiveCanvas.Width - 610) / 2);
 
-            DrawTriggerBar(g, new Rectangle(346, 26, 22, 136), t.L2, "L2");
-            DrawTriggerBar(g, new Rectangle(388, 26, 22, 136), t.R2, "R2");
+            DrawStickCircle(g, new Point(offsetX + 86, 94), 56, t.LeftX, t.LeftY, "Stick L");
+            DrawStickCircle(g, new Point(offsetX + 236, 94), 56, t.RightX, t.RightY, "Stick R");
 
-            RectangleF tpRect = new RectangleF(442, 26, 184, 118);
+            DrawTriggerBar(g, new Rectangle(offsetX + 324, 26, 22, 134), t.L2, "L2");
+            DrawTriggerBar(g, new Rectangle(offsetX + 362, 26, 22, 134), t.R2, "R2");
+
+            RectangleF tpRect = new RectangleF(offsetX + 414, 26, 178, 118);
             using (SolidBrush tpBg = new SolidBrush(UiTheme.BgControl))
             using (Pen tpBorder = new Pen(UiTheme.BorderHairline))
             {
@@ -2783,8 +3082,10 @@ namespace DualSenseHub
             }
             using (Font f = new Font("Segoe UI", 8.2f))
             using (SolidBrush b = new SolidBrush(UiTheme.TextSecondary))
+            using (StringFormat sf = new StringFormat())
             {
-                g.DrawString("Touchpad", f, b, tpRect.X + 64, tpRect.Bottom + 8);
+                sf.Alignment = StringAlignment.Center;
+                g.DrawString("Touchpad", f, b, new RectangleF(tpRect.X, tpRect.Bottom + 7, tpRect.Width, 18f), sf);
             }
 
             if (t.Touch0Active)
@@ -2812,7 +3113,7 @@ namespace DualSenseHub
             Rectangle outer = new Rectangle(center.X - radius, center.Y - radius, radius * 2, radius * 2);
             using (SolidBrush bg = new SolidBrush(UiTheme.BgControl))
             using (Pen pen = new Pen(UiTheme.BorderHairline))
-            using (Pen cross = new Pen(Color.FromArgb(46, 58, 82)))
+            using (Pen cross = new Pen(Color.FromArgb(72, 90, 124)))
             {
                 g.FillEllipse(bg, outer);
                 g.DrawEllipse(pen, outer);
@@ -2832,8 +3133,11 @@ namespace DualSenseHub
 
             using (Font f = new Font("Segoe UI", 8.2f))
             using (SolidBrush b = new SolidBrush(UiTheme.TextSecondary))
+            using (StringFormat sf = new StringFormat())
             {
-                g.DrawString(string.Format("{0} ({1},{2})", label, xVal, yVal), f, b, center.X - 38, center.Y + radius + 8);
+                sf.Alignment = StringAlignment.Center;
+                g.DrawString(string.Format("{0} ({1},{2})", label, xVal, yVal), f, b,
+                    new RectangleF(center.X - 70f, center.Y + radius + 8f, 140f, 18f), sf);
             }
         }
 
@@ -2858,8 +3162,10 @@ namespace DualSenseHub
 
             using (Font f = new Font("Segoe UI", 8.2f))
             using (SolidBrush b = new SolidBrush(UiTheme.TextSecondary))
+            using (StringFormat sf = new StringFormat())
             {
-                g.DrawString(label, f, b, rect.X + 3, rect.Bottom + 6);
+                sf.Alignment = StringAlignment.Center;
+                g.DrawString(label, f, b, new RectangleF(rect.X - 8f, rect.Bottom + 6f, rect.Width + 16f, 18f), sf);
             }
         }
     }

@@ -196,6 +196,30 @@ namespace DualSenseHub
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int SetWindowTheme(IntPtr hwnd, string pszSubAppName, string pszSubIdList);
+
+        [DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int SetPreferredAppMode(int preferredAppMode);
+
+        [DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern void FlushMenuThemes();
+
+        public static void EnableDarkAppMode()
+        {
+            try
+            {
+                SetPreferredAppMode(2); // ForceDark
+                FlushMenuThemes();
+            }
+            catch
+            {
+            }
+        }
+
         public static void EnableDarkTitleBar(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero) return;
@@ -206,6 +230,11 @@ namespace DualSenseHub
                 {
                     DwmSetWindowAttribute(hwnd, 19, ref useDark, sizeof(int));
                 }
+                int captionColor = 0x00140E0B; // BGR para #0B0E14
+                int textColor = 0x00F9F5F1;    // BGR para #F1F5F9
+                DwmSetWindowAttribute(hwnd, 35, ref captionColor, sizeof(int));
+                DwmSetWindowAttribute(hwnd, 36, ref textColor, sizeof(int));
+                SetWindowTheme(hwnd, "DarkMode_Explorer", null);
             }
             catch
             {

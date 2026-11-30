@@ -1,7 +1,8 @@
 using System.Reflection;
 
-[assembly: AssemblyTitle("DualSense Hub")]
-[assembly: AssemblyDescription("Controlador y gestor de perfiles para mandos Sony DualSense en Windows")]
-[assembly: AssemblyProduct("DualSense Hub")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyTitle("Unique Dualsense 9irdev")]
+[assembly: AssemblyDescription("Controlador y gestor de perfiles para mandos Sony DualSense en Windows por 9irdev")]
+[assembly: AssemblyCompany("9irdev")]
+[assembly: AssemblyProduct("Unique Dualsense 9irdev")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]

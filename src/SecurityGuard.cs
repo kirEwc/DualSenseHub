@@ -253,7 +253,11 @@ namespace DualSenseHub
             {
                 string full = Path.GetFullPath(exePath);
                 if (!Path.IsPathRooted(full)) return false;
-                if (!full.EndsWith("\\DualSenseHub.exe", StringComparison.OrdinalIgnoreCase)) return false;
+                if (!full.EndsWith("\\" + AppVersion.ExeFileName, StringComparison.OrdinalIgnoreCase) &&
+                    !full.EndsWith("\\" + AppVersion.LegacyExeFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
                 if (!File.Exists(full)) return false;
                 return IsSafeFileNotReparsePoint(full);
             }

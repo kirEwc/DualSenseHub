@@ -565,7 +565,6 @@ namespace DualSenseHub
         {
             _bus = bus;
             _targetType = targetType;
-            _serialNo = bus.AllocateSerial();
 
             SafeFileHandle handle = _bus.GetHandle();
             if (handle == null || handle.IsInvalid)
@@ -573,13 +572,27 @@ namespace DualSenseHub
                 throw new InvalidOperationException("ViGEmBus no conectado.");
             }
 
-            ViGEmNative.VIGEM_PLUGIN_TARGET plugin = new ViGEmNative.VIGEM_PLUGIN_TARGET();
-            plugin.Size = (uint)Marshal.SizeOf(typeof(ViGEmNative.VIGEM_PLUGIN_TARGET));
-            plugin.SerialNo = _serialNo;
-            plugin.TargetType = (uint)targetType;
+            int err = 0;
+            bool plugged = false;
+            for (int attempt = 0; attempt < 16; attempt++)
+            {
+                _serialNo = bus.AllocateSerial();
+                ViGEmNative.VIGEM_PLUGIN_TARGET plugin = new ViGEmNative.VIGEM_PLUGIN_TARGET();
+                plugin.Size = (uint)Marshal.SizeOf(typeof(ViGEmNative.VIGEM_PLUGIN_TARGET));
+                plugin.SerialNo = _serialNo;
+                plugin.TargetType = (uint)targetType;
 
-            int err;
-            if (!ViGEmNative.IoControlInOnly(handle, ViGEmNative.IOCTL_VIGEM_PLUGIN_TARGET, ref plugin, 2500, out err))
+                if (ViGEmNative.IoControlInOnly(handle, ViGEmNative.IOCTL_VIGEM_PLUGIN_TARGET, ref plugin, 2500, out err))
+                {
+                    plugged = true;
+                    break;
+                }
+                if (err != 87 && err != 183)
+                {
+                    break;
+                }
+            }
+            if (!plugged)
             {
                 throw new Win32Exception(err, "No se pudo conectar el mando virtual ViGEm (error " + err + ").");
             }

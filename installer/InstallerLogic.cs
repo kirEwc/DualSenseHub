@@ -19,6 +19,30 @@ namespace DualSenseHub
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int SetWindowTheme(IntPtr hwnd, string pszSubAppName, string pszSubIdList);
+
+        [DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int SetPreferredAppMode(int preferredAppMode);
+
+        [DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern void FlushMenuThemes();
+
+        public static void EnableDarkAppMode()
+        {
+            try
+            {
+                SetPreferredAppMode(2);
+                FlushMenuThemes();
+            }
+            catch
+            {
+            }
+        }
+
         [DllImport("kernel32.dll", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern bool SetDefaultDllDirectories(uint directoryFlags);
@@ -48,6 +72,11 @@ namespace DualSenseHub
                 {
                     DwmSetWindowAttribute(hwnd, 19, ref useDark, sizeof(int));
                 }
+                int captionColor = 0x00140E0B;
+                int textColor = 0x00F9F5F1;
+                DwmSetWindowAttribute(hwnd, 35, ref captionColor, sizeof(int));
+                DwmSetWindowAttribute(hwnd, 36, ref textColor, sizeof(int));
+                SetWindowTheme(hwnd, "DarkMode_Explorer", null);
             }
             catch
             {
@@ -218,46 +247,60 @@ namespace DualSenseHub
 
         public static string GetStartMenuShortcutPath()
         {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "DualSense Hub.lnk");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppVersion.AppName + ".lnk");
         }
 
         public static string GetDesktopShortcutPath()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppVersion.AppName + ".lnk");
+        }
+
+        private static string GetLegacyStartMenuShortcutPath()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "DualSense Hub.lnk");
+        }
+
+        private static string GetLegacyDesktopShortcutPath()
         {
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "DualSense Hub.lnk");
         }
 
         public static void CloseRunningApp()
         {
-            try
+            string[] procNames = new string[] { "UniqueDualsense9irdev", "DualSenseHub" };
+            for (int n = 0; n < procNames.Length; n++)
             {
-                Process[] procs = Process.GetProcessesByName("DualSenseHub");
-                for (int i = 0; i < procs.Length; i++)
+                try
                 {
-                    Process p = procs[i];
-                    try
+                    Process[] procs = Process.GetProcessesByName(procNames[n]);
+                    for (int i = 0; i < procs.Length; i++)
                     {
-                        if (p.MainWindowHandle != IntPtr.Zero)
+                        Process p = procs[i];
+                        try
                         {
-                            p.CloseMainWindow();
-                            p.WaitForExit(1500);
+                            if (p.MainWindowHandle != IntPtr.Zero)
+                            {
+                                p.CloseMainWindow();
+                                p.WaitForExit(1500);
+                            }
+                            if (!p.HasExited)
+                            {
+                                p.Kill();
+                                p.WaitForExit(1500);
+                            }
                         }
-                        if (!p.HasExited)
+                        catch
                         {
-                            p.Kill();
-                            p.WaitForExit(1500);
                         }
-                    }
-                    catch
-                    {
-                    }
-                    finally
-                    {
-                        p.Dispose();
+                        finally
+                        {
+                            p.Dispose();
+                        }
                     }
                 }
-            }
-            catch
-            {
+                catch
+                {
+                }
             }
             Thread.Sleep(250);
         }
@@ -391,13 +434,13 @@ namespace DualSenseHub
                     Directory.CreateDirectory(installDir);
                 }
 
-                string installedExe = Path.Combine(installDir, "DualSenseHub.exe");
+                string installedExe = Path.Combine(installDir, AppVersion.ExeFileName);
                 byte[] embeddedBytes;
-                using (Stream resStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("DualSenseHub.exe"))
+                using (Stream resStream = Assembly.GetExecutingAssembly().GetManifestResourceStream(AppVersion.ExeFileName))
                 {
                     if (resStream == null)
                     {
-                        summary = "Error interno: no se encontró el recurso embebido DualSenseHub.exe.";
+                        summary = "Error interno: no se encontró el recurso embebido " + AppVersion.ExeFileName + ".";
                         return false;
                     }
                     using (MemoryStream ms = new MemoryStream())
@@ -414,7 +457,7 @@ namespace DualSenseHub
                 if (!string.Equals(expectedSha, writtenSha, StringComparison.Ordinal))
                 {
                     try { File.Delete(tmpExe); } catch { }
-                    summary = "Falló la verificación de integridad SHA-256 al extraer DualSenseHub.exe.";
+                    summary = "Falló la verificación de integridad SHA-256 al extraer " + AppVersion.ExeFileName + ".";
                     return false;
                 }
 
@@ -428,6 +471,14 @@ namespace DualSenseHub
                     File.Move(tmpExe, installedExe);
                 }
 
+                // Limpiar ejecutable antiguo DualSenseHub.exe dentro del installDir actual si existia
+                try
+                {
+                    string legacyExeInCurrent = Path.Combine(installDir, AppVersion.LegacyExeFileName);
+                    if (File.Exists(legacyExeInCurrent)) File.Delete(legacyExeInCurrent);
+                }
+                catch { }
+
                 // Limpiar copia previa antigua en %LOCALAPPDATA%\Programs\DualSenseHub si se movio a Program Files
                 string legacyDir = GetLegacyInstallDir();
                 string[] oldDirs = new string[] { prevInstallDir, legacyDir };
@@ -437,8 +488,10 @@ namespace DualSenseHub
                     if (string.Equals(oldDirs[i].TrimEnd('\\'), installDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) continue;
                     try
                     {
-                        string oldExe = Path.Combine(oldDirs[i], "DualSenseHub.exe");
+                        string oldNewExe = Path.Combine(oldDirs[i], AppVersion.ExeFileName);
+                        string oldExe = Path.Combine(oldDirs[i], AppVersion.LegacyExeFileName);
                         string oldUninst = Path.Combine(oldDirs[i], "Uninstall.exe");
+                        if (File.Exists(oldNewExe)) File.Delete(oldNewExe);
                         if (File.Exists(oldExe)) File.Delete(oldExe);
                         if (File.Exists(oldUninst)) File.Delete(oldUninst);
                         if (Directory.Exists(oldDirs[i]) && Directory.GetFiles(oldDirs[i]).Length == 0 && Directory.GetDirectories(oldDirs[i]).Length == 0)
@@ -525,25 +578,29 @@ namespace DualSenseHub
                 {
                     if (uninstKey != null)
                     {
-                        uninstKey.SetValue("DisplayName", "DualSense Hub", RegistryValueKind.String);
+                        uninstKey.SetValue("DisplayName", AppVersion.AppName, RegistryValueKind.String);
                         uninstKey.SetValue("DisplayVersion", AppVersion.Version, RegistryValueKind.String);
-                        uninstKey.SetValue("Publisher", "DualSense Hub", RegistryValueKind.String);
+                        uninstKey.SetValue("Publisher", "9irdev", RegistryValueKind.String);
                         uninstKey.SetValue("InstallLocation", Path.GetFullPath(installDir).TrimEnd('\\'), RegistryValueKind.String);
-                        uninstKey.SetValue("DisplayIcon", installedExe, RegistryValueKind.String);
+                        uninstKey.SetValue("DisplayIcon", installedExe + ",0", RegistryValueKind.String);
                         uninstKey.SetValue("UninstallString", "\"" + uninstallExe + "\" --uninstall", RegistryValueKind.String);
                         uninstKey.SetValue("NoModify", 1, RegistryValueKind.DWord);
                         uninstKey.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                        uninstKey.SetValue("EstimatedSize", 300, RegistryValueKind.DWord);
+                        uninstKey.SetValue("EstimatedSize", 550, RegistryValueKind.DWord);
                     }
                 }
 
+                // Eliminar accesos directos antiguos con el nombre previo si existen
+                try { if (File.Exists(GetLegacyStartMenuShortcutPath())) File.Delete(GetLegacyStartMenuShortcutPath()); } catch { }
+                try { if (File.Exists(GetLegacyDesktopShortcutPath())) File.Delete(GetLegacyDesktopShortcutPath()); } catch { }
+
                 if (createStartMenuShortcut)
                 {
-                    CreateShortcut(GetStartMenuShortcutPath(), installedExe, installDir, "Controlador seguro de mandos PS5 DualSense");
+                    CreateShortcut(GetStartMenuShortcutPath(), installedExe, installDir, "Controlador seguro de mandos PS5 DualSense por 9irdev");
                 }
                 if (createDesktopShortcut)
                 {
-                    CreateShortcut(GetDesktopShortcutPath(), installedExe, installDir, "Controlador seguro de mandos PS5 DualSense");
+                    CreateShortcut(GetDesktopShortcutPath(), installedExe, installDir, "Controlador seguro de mandos PS5 DualSense por 9irdev");
                 }
 
                 StringBuilder sb = new StringBuilder();
@@ -553,7 +610,7 @@ namespace DualSenseHub
                 }
                 else
                 {
-                    sb.AppendFormat("DualSense Hub v{0} instalado en {1}.", AppVersion.Version, installDir);
+                    sb.AppendFormat("{0} v{1} instalado en {2}.", AppVersion.AppName, AppVersion.Version, installDir);
                 }
                 if (preservedExisting)
                 {
@@ -597,6 +654,8 @@ namespace DualSenseHub
 
                 try { if (File.Exists(GetStartMenuShortcutPath())) File.Delete(GetStartMenuShortcutPath()); } catch { }
                 try { if (File.Exists(GetDesktopShortcutPath())) File.Delete(GetDesktopShortcutPath()); } catch { }
+                try { if (File.Exists(GetLegacyStartMenuShortcutPath())) File.Delete(GetLegacyStartMenuShortcutPath()); } catch { }
+                try { if (File.Exists(GetLegacyDesktopShortcutPath())) File.Delete(GetLegacyDesktopShortcutPath()); } catch { }
                 try { Registry.CurrentUser.DeleteSubKeyTree(AppVersion.RegistryUninstallKey, false); } catch { }
 
                 if (keepUserData)
@@ -625,8 +684,10 @@ namespace DualSenseHub
                     try { Registry.CurrentUser.DeleteSubKeyTree(AppVersion.RegistryAppKey, false); } catch { }
                 }
 
-                string installedExe = Path.Combine(installDir, "DualSenseHub.exe");
+                string installedExe = Path.Combine(installDir, AppVersion.ExeFileName);
+                string legacyExe = Path.Combine(installDir, AppVersion.LegacyExeFileName);
                 try { if (File.Exists(installedExe)) File.Delete(installedExe); } catch { }
+                try { if (File.Exists(legacyExe)) File.Delete(legacyExe); } catch { }
 
                 string selfExe = Assembly.GetExecutingAssembly().Location;
                 string uninstallExe = Path.Combine(installDir, "Uninstall.exe");
@@ -641,8 +702,8 @@ namespace DualSenseHub
                 }
 
                 summary = keepUserData
-                    ? "DualSense Hub se desinstaló. Tus perfiles se conservaron en: " + dataDir
-                    : "DualSense Hub y todos sus archivos de ajustes fueron eliminados.";
+                    ? AppVersion.AppName + " se desinstaló. Tus perfiles se conservaron en: " + dataDir
+                    : AppVersion.AppName + " y todos sus archivos de ajustes fueron eliminados.";
                 return true;
             }
             catch (Exception ex)
