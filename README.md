@@ -2,16 +2,17 @@
   <img src="assets/app-icon.png" alt="Logo de Unique Dualsense 9irdev" width="112" />
 </p>
 
-# Unique Dualsense 9irdev (Windows) · v1.5.1
+# Unique Dualsense 9irdev (Windows) · v1.5.2
 
 Aplicación nativa, ligera y sin dependencias externas para Windows (compilada sobre .NET Framework 4.8) pensada para gestionar mandos **Sony DualSense / DualSense Edge** por **Bluetooth** y **USB**.
 
-## Novedades en v1.5.1
+## Novedades en v1.5.2
 
-- **Corrección de protocolo para LEDs de jugador y `lightbar_setup` (`DualSenseProtocol.cs`)**:
-  - Corregido `valid_flag2` (`common[38]`): `0x01` (`DS_OUTPUT_VALID_FLAG2_LED_BRIGHTNESS_CONTROL_ENABLE`) en paquetes estándar y `0x02` (`DS_OUTPUT_VALID_FLAG2_LIGHTBAR_SETUP_CONTROL_ENABLE`) al desactivar el fade inicial de la barra de luz.
-  - Enviada la máscara limpia `PlayerLedsMask & 0x1F` en `common[43]` (sin el bit `0x20` extra) para compatibilidad estricta con firmwares oficiales y custom.
-- **Incluye todas las mejoras de v1.5.0**:
+- **Botón global para deshabilitar la vibración en juegos**:
+  - Nuevo botón permanente en el panel lateral izquierdo (**`Vibración juegos: Activa` / `Vibración juegos: DESACTIVADA`**) y acceso rápido desde el menú de la bandeja del sistema (`Desactivar vibración en juegos`), con persistencia cifrada/firmada en `config.json` (`GlobalDisableGameRumble`).
+  - Detiene de inmediato los motores al activarse y bloquea la vibración entrante de los juegos para todos los mandos conectados (además del interruptor por perfil en **Jugar**, que ahora también aplica al instante).
+- **Incluye todas las mejoras de v1.5.0 y v1.5.1**:
+  - **Corrección de protocolo para LEDs de jugador y `lightbar_setup`** (`valid_flag2` y máscara `PlayerLedsMask & 0x1F`).
   - **Arquitectura asíncrona sin bloqueos ni congelamientos** (descubrimiento HID optimizado, hilo dedicado para efectos dinámicos, envíos HidHide/HID asíncronos y caché/cooldown de rutas).
   - **Arcoíris sincronizado con LEDs de las patas (para mandos compatibles)**: calibración rápida en 2 clics, botón **Sincronizar ahora**, duración `1.0 s – 30.0 s`, desfase `0° – 359°`, invertir orden, modo de transición (`Continuo`, `Fundido colores`, `Por pasos`) y máscara de los 8 colores permitidos.
 
@@ -27,7 +28,7 @@ Aplicación nativa, ligera y sin dependencias externas para Windows (compilada s
 
 ## Instalación y descarga
 
-Descarga **`UniqueDualsense9irdev-Setup-v1.5.1.exe`** desde la sección **Releases** del repositorio y ejecútalo en Windows.
+Descarga **`UniqueDualsense9irdev-Setup-v1.5.2.exe`** desde la sección **Releases** del repositorio y ejecútalo en Windows.
 
 - **Carpeta de perfiles configurable**: por defecto en `%APPDATA%\DualSenseHub` (editable en **Ajustes y carpeta de perfiles**).
 - **Actualizaciones seguras**: conserva intacto tu `config.json`, reemplaza automáticamente el binario previo y genera respaldo en `backups\` antes de migrar versiones.
@@ -40,7 +41,7 @@ Descarga **`UniqueDualsense9irdev-Setup-v1.5.1.exe`** desde la sección **Releas
 
 Genera en `dist\`:
 - `dist\UniqueDualsense9irdev.exe`
-- `dist\UniqueDualsense9irdev-Setup-v1.5.1.exe`
+- `dist\UniqueDualsense9irdev-Setup-v1.5.2.exe`
 
 ## Notas Bluetooth vs USB
 

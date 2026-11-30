@@ -93,6 +93,7 @@ namespace DualSenseHub
         // Sidebar izquierdo
         private DoubleBufferedPanel _btnNavDiscover;
         private ListBox _lstControllers;
+        private ModernButton _btnGlobalGameRumble;
 
         // Contenedores principales mutuamente excluyentes
         private Panel _mainHost;
@@ -399,6 +400,12 @@ namespace DualSenseHub
 
             _trayMenu.Items.Add(new ToolStripSeparator());
 
+            ToolStripMenuItem rumbleToggle = new ToolStripMenuItem(
+                _store.Config.GlobalDisableGameRumble ? "✓ Vibración en juegos desactivada" : "Desactivar vibración en juegos");
+            rumbleToggle.ForeColor = UiTheme.TextPrimary;
+            rumbleToggle.Click += delegate { ToggleGlobalGameRumble(); };
+            _trayMenu.Items.Add(rumbleToggle);
+
             ToolStripMenuItem reapply = new ToolStripMenuItem("Reaplicar perfiles");
             reapply.ForeColor = UiTheme.TextPrimary;
             reapply.Click += delegate
@@ -662,7 +669,7 @@ namespace DualSenseHub
 
             _lstControllers = new ListBox();
             _lstControllers.Location = new Point(4, 162);
-            _lstControllers.Size = new Size(274, 456);
+            _lstControllers.Size = new Size(274, 412);
             _lstControllers.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             _lstControllers.BackColor = UiTheme.BgSidebar;
             _lstControllers.ForeColor = UiTheme.TextPrimary;
@@ -673,6 +680,17 @@ namespace DualSenseHub
             _lstControllers.SelectedIndexChanged += OnControllerSelectionChanged;
             _lstControllers.MouseDown += OnControllerListMouseDown;
             parent.Controls.Add(_lstControllers);
+
+            _btnGlobalGameRumble = new ModernButton();
+            _btnGlobalGameRumble.Variant = ModernButtonVariant.Secondary;
+            _btnGlobalGameRumble.CornerRadius = 9;
+            _btnGlobalGameRumble.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+            _btnGlobalGameRumble.Location = new Point(14, 584);
+            _btnGlobalGameRumble.Size = new Size(254, 36);
+            _btnGlobalGameRumble.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            _btnGlobalGameRumble.Click += delegate { ToggleGlobalGameRumble(); };
+            parent.Controls.Add(_btnGlobalGameRumble);
+            UpdateGlobalRumbleButtonVisual();
 
             ModernButton btnSettings = new ModernButton();
             btnSettings.Text = "Ajustes y carpeta de perfiles";
@@ -689,6 +707,8 @@ namespace DualSenseHub
                     dlg.ShowDialog(this);
                     if (dlg.DataDirectoryChanged)
                     {
+                        _manager.SetGlobalDisableGameRumbleAsync(_store.Config.GlobalDisableGameRumble);
+                        UpdateGlobalRumbleButtonVisual();
                         _manager.ReapplyAllProfilesAsync(delegate
                         {
                             SafeUiInvoke(delegate
@@ -1284,6 +1304,14 @@ namespace DualSenseHub
                 if (_suppressUiEvents || _editingProfile == null) return;
                 _editingProfile.DisableGameRumble = !_chkGameRumble.Checked;
                 SetSaveDirty(true);
+                if (!string.IsNullOrEmpty(_selectedMac))
+                {
+                    _manager.ApplyProfileAsync(_selectedMac, _editingProfile, false);
+                    if (_editingProfile.DisableGameRumble)
+                    {
+                        _manager.StopRumbleAsync(_selectedMac);
+                    }
+                }
             };
             _cardGuard.Controls.Add(_chkGameRumble);
 
@@ -1321,15 +1349,48 @@ namespace DualSenseHub
             }
         }
 
+        private void ToggleGlobalGameRumble()
+        {
+            bool nextDisabled = !_store.Config.GlobalDisableGameRumble;
+            _store.SetGlobalDisableGameRumble(nextDisabled);
+            _manager.SetGlobalDisableGameRumbleAsync(nextDisabled);
+            UpdateGlobalRumbleButtonVisual();
+            RefreshPlayStatusUI();
+        }
+
+        private void UpdateGlobalRumbleButtonVisual()
+        {
+            if (_btnGlobalGameRumble == null) return;
+            bool disabled = _store.Config.GlobalDisableGameRumble;
+            _btnGlobalGameRumble.Variant = ModernButtonVariant.Secondary;
+            if (disabled)
+            {
+                _btnGlobalGameRumble.Text = "Vibración juegos: DESACTIVADA";
+                _btnGlobalGameRumble.CustomFillColor = Color.FromArgb(68, 28, 36);
+                _btnGlobalGameRumble.CustomBorderColor = UiTheme.AccentRed;
+                _btnGlobalGameRumble.CustomTextColor = Color.FromArgb(254, 202, 202);
+            }
+            else
+            {
+                _btnGlobalGameRumble.Text = "Vibración juegos: Activa";
+                _btnGlobalGameRumble.CustomFillColor = Color.Empty;
+                _btnGlobalGameRumble.CustomBorderColor = Color.Empty;
+                _btnGlobalGameRumble.CustomTextColor = UiTheme.TextPrimary;
+            }
+        }
+
         private void RefreshPlayStatusUI()
         {
+            bool globalOff = _store.Config.GlobalDisableGameRumble;
             if (string.IsNullOrEmpty(_selectedMac))
             {
-                _lblPlayStatus.Text = "Selecciona un mando para configurar su modo de juego.";
-                _lblPlayStatus.ForeColor = UiTheme.TextSecondary;
+                _lblPlayStatus.Text = globalOff
+                    ? "Selecciona un mando para configurar su modo. (Vibración en juegos desactivada globalmente)"
+                    : "Selecciona un mando para configurar su modo de juego.";
+                _lblPlayStatus.ForeColor = globalOff ? UiTheme.AccentAmber : UiTheme.TextSecondary;
                 _btnActivateHidHide.Visible = false;
-                _lblPlayStatus.Height = 22;
-                _cardGuard.Height = 166;
+                _lblPlayStatus.Height = globalOff ? 36 : 22;
+                _cardGuard.Height = globalOff ? 180 : 166;
                 _panelPlay.UpdateScrollBounds();
                 return;
             }
@@ -1337,8 +1398,10 @@ namespace DualSenseHub
             ActiveController ac = _manager.GetActive(_selectedMac);
             if (ac == null)
             {
-                _lblPlayStatus.Text = "Mando desconectado. El modo seleccionado se activará al conectarlo.";
-                _lblPlayStatus.ForeColor = UiTheme.TextSecondary;
+                _lblPlayStatus.Text = globalOff
+                    ? "Mando desconectado. Vibración en juegos desactivada globalmente."
+                    : "Mando desconectado. El modo seleccionado se activará al conectarlo.";
+                _lblPlayStatus.ForeColor = globalOff ? UiTheme.AccentAmber : UiTheme.TextSecondary;
                 _btnActivateHidHide.Visible = false;
                 _lblPlayStatus.Height = 22;
                 _cardGuard.Height = 166;
@@ -1346,11 +1409,14 @@ namespace DualSenseHub
                 return;
             }
 
-            _lblPlayStatus.Text = ac.EmulationStatusMessage;
+            _lblPlayStatus.Text = globalOff
+                ? (ac.EmulationStatusMessage + "  ·  Vibración juegos desactivada.")
+                : ac.EmulationStatusMessage;
             _lblPlayStatus.ForeColor = ac.HidHideNeedsAdmin ? UiTheme.AccentAmber : UiTheme.AccentGreen;
             _btnActivateHidHide.Visible = ac.HidHideNeedsAdmin;
-            _lblPlayStatus.Height = ac.HidHideNeedsAdmin ? 38 : 22;
-            _cardGuard.Height = ac.HidHideNeedsAdmin ? 182 : 166;
+            bool multiLine = ac.HidHideNeedsAdmin || globalOff;
+            _lblPlayStatus.Height = multiLine ? 38 : 22;
+            _cardGuard.Height = multiLine ? 182 : 166;
             _panelPlay.UpdateScrollBounds();
         }
 

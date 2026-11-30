@@ -233,6 +233,9 @@ namespace DualSenseHub
         [DataMember(Order = 4)]
         public string LastAppVersion { get; set; }
 
+        [DataMember(Order = 5)]
+        public bool GlobalDisableGameRumble { get; set; }
+
         public AppConfig()
         {
             SchemaVersion = AppVersion.ConfigSchemaVersion;
@@ -240,6 +243,7 @@ namespace DualSenseHub
             LastSelectedMac = "";
             Profiles = new List<ControllerProfile>();
             LastAppVersion = AppVersion.Version;
+            GlobalDisableGameRumble = false;
         }
 
         public void EnsureDefaults()
@@ -688,6 +692,15 @@ namespace DualSenseHub
             }
             if (removed) Save();
             return removed;
+        }
+
+        public void SetGlobalDisableGameRumble(bool disabled)
+        {
+            lock (_lockObj)
+            {
+                _config.GlobalDisableGameRumble = disabled;
+                SaveInternal();
+            }
         }
 
         public static bool IsAutoStartEnabled()

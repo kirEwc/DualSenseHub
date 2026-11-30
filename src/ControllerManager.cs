@@ -149,6 +149,7 @@ namespace DualSenseHub
         private byte _lastGameRumbleR;
         private double _rainbowSyncOriginSec;
         private bool _firmwareQueried;
+        private volatile bool _globalDisableGameRumble;
 
         public DualSenseDeviceInfo Info { get; private set; }
         public string DeviceInstanceId { get; private set; }
@@ -296,6 +297,13 @@ namespace DualSenseHub
             lock (_stateLock)
             {
                 _currentProfile = clone;
+                if (_globalDisableGameRumble || clone.DisableGameRumble)
+                {
+                    _motorLeft = 0;
+                    _motorRight = 0;
+                    _lastGameRumbleL = 0;
+                    _lastGameRumbleR = 0;
+                }
             }
             return SendProfileInternal(clone, r, g, b, forceLightbarSetup);
         }
@@ -448,10 +456,43 @@ namespace DualSenseHub
             }
         }
 
+        public void SetGlobalGameRumbleDisabled(bool disabled)
+        {
+            _globalDisableGameRumble = disabled;
+            if (disabled)
+            {
+                bool hadRumble = false;
+                lock (_stateLock)
+                {
+                    if (_motorLeft != 0 || _motorRight != 0 || _lastGameRumbleL != 0 || _lastGameRumbleR != 0)
+                    {
+                        hadRumble = true;
+                    }
+                    _motorLeft = 0;
+                    _motorRight = 0;
+                    _lastGameRumbleL = 0;
+                    _lastGameRumbleR = 0;
+                }
+                if (hadRumble)
+                {
+                    SetRumble(0, 0);
+                }
+            }
+        }
+
         private void OnVirtualGamepadRumble(byte largeMotor, byte smallMotor)
         {
             ControllerProfile prof = GetCurrentProfileSnapshot();
-            if (prof != null && prof.DisableGameRumble) return;
+            if (_globalDisableGameRumble || (prof != null && prof.DisableGameRumble))
+            {
+                if (_lastGameRumbleL != 0 || _lastGameRumbleR != 0)
+                {
+                    _lastGameRumbleL = 0;
+                    _lastGameRumbleR = 0;
+                    SetRumble(0, 0);
+                }
+                return;
+            }
             if (_lastGameRumbleL == largeMotor && _lastGameRumbleR == smallMotor) return;
             _lastGameRumbleL = largeMotor;
             _lastGameRumbleR = smallMotor;
@@ -791,6 +832,12 @@ namespace DualSenseHub
         private int _scanInProgress;
         private volatile bool _rescanRequested;
         private volatile bool _disposed;
+        private volatile bool _globalDisableGameRumble;
+
+        public bool GlobalDisableGameRumble
+        {
+            get { return _globalDisableGameRumble; }
+        }
 
         public double EffectClockSeconds
         {
@@ -808,6 +855,7 @@ namespace DualSenseHub
         {
             _store = store;
             _exePath = exePath;
+            _globalDisableGameRumble = (_store != null && _store.Config != null) ? _store.Config.GlobalDisableGameRumble : false;
             _effectsThread = new Thread(EffectsLoop);
             _effectsThread.IsBackground = true;
             _effectsThread.Name = "DSEffectsLoop";
@@ -972,6 +1020,7 @@ namespace DualSenseHub
                 if (alreadyTracked) continue;
 
                 ActiveController ac = new ActiveController(dev);
+                ac.SetGlobalGameRumbleDisabled(_globalDisableGameRumble);
                 if (!ac.IsAlive)
                 {
                     ac.Dispose();
@@ -1227,6 +1276,26 @@ namespace DualSenseHub
         public void StopRumbleAsync(string mac)
         {
             SetRumbleAsync(mac, 0, 0);
+        }
+
+        public void SetGlobalDisableGameRumbleAsync(bool disabled)
+        {
+            _globalDisableGameRumble = disabled;
+            if (_disposed) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    List<ActiveController> active = GetConnectedControllers();
+                    for (int i = 0; i < active.Count; i++)
+                    {
+                        active[i].SetGlobalGameRumbleDisabled(disabled);
+                    }
+                }
+                catch
+                {
+                }
+            });
         }
 
         public void ReapplyAllProfiles()
