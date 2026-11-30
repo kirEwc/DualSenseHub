@@ -1,0 +1,824 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+namespace DualSenseHub
+{
+    public sealed class ActiveController : IDisposable
+    {
+        private readonly object _ioLock = new object();
+        private readonly object _telemetryLock = new object();
+        private readonly object _stateLock = new object();
+        private readonly object _vpadLock = new object();
+        private SafeFileHandle _handle;
+        private Thread _readerThread;
+        private volatile bool _stopRequested;
+        private volatile bool _isDead;
+        private int _sequence;
+        private DualSenseTelemetry _telemetry;
+        private ControllerProfile _currentProfile;
+        private byte _motorLeft;
+        private byte _motorRight;
+        private byte _lastSentR;
+        private byte _lastSentG;
+        private byte _lastSentB;
+        private bool _hasSentColor;
+        private bool _sentLightbarSetupOff;
+        private VirtualGamepadSession _virtualPad;
+        private byte _lastGameRumbleL;
+        private byte _lastGameRumbleR;
+
+        public DualSenseDeviceInfo Info { get; private set; }
+        public string DeviceInstanceId { get; private set; }
+        public string ActiveEmulationMode { get; private set; }
+        public string EmulationStatusMessage { get; private set; }
+        public bool HidHideNeedsAdmin { get; private set; }
+        public bool IsHiddenInHidHide { get; private set; }
+
+        public bool IsAlive
+        {
+            get { return !_isDead && !_stopRequested && _handle != null && !_handle.IsInvalid && !_handle.IsClosed; }
+        }
+
+        public ActiveController(DualSenseDeviceInfo info)
+        {
+            Info = info;
+            DeviceInstanceId = HidHideManager.DevicePathToInstanceId(info.DevicePath);
+            ActiveEmulationMode = "Native";
+            EmulationStatusMessage = "Modo Nativo PS5 activo.";
+            _telemetry = new DualSenseTelemetry();
+            _handle = NativeHid.OpenHidDevice(info.DevicePath);
+            if (_handle == null || _handle.IsInvalid)
+            {
+                _isDead = true;
+                return;
+            }
+
+            if (info.IsBluetooth)
+            {
+                byte[] dummy;
+                NativeHid.GetFeatureReport(_handle, 0x05, info.FeatureReportByteLength, out dummy);
+            }
+
+            _readerThread = new Thread(ReadLoop);
+            _readerThread.IsBackground = true;
+            _readerThread.Name = "DSReader_" + info.MacAddress;
+            _readerThread.Start();
+        }
+
+        public event Action<string> DeviceDisconnected;
+
+        public DualSenseTelemetry GetTelemetrySnapshot()
+        {
+            lock (_telemetryLock)
+            {
+                DualSenseTelemetry copy = new DualSenseTelemetry();
+                copy.TimestampUtc = _telemetry.TimestampUtc;
+                copy.ReportId = _telemetry.ReportId;
+                copy.LeftX = _telemetry.LeftX;
+                copy.LeftY = _telemetry.LeftY;
+                copy.RightX = _telemetry.RightX;
+                copy.RightY = _telemetry.RightY;
+                copy.L2 = _telemetry.L2;
+                copy.R2 = _telemetry.R2;
+                copy.ButtonsRaw = _telemetry.ButtonsRaw;
+                copy.GyroX = _telemetry.GyroX;
+                copy.GyroY = _telemetry.GyroY;
+                copy.GyroZ = _telemetry.GyroZ;
+                copy.AccelX = _telemetry.AccelX;
+                copy.AccelY = _telemetry.AccelY;
+                copy.AccelZ = _telemetry.AccelZ;
+                copy.Touch0Active = _telemetry.Touch0Active;
+                copy.Touch0X = _telemetry.Touch0X;
+                copy.Touch0Y = _telemetry.Touch0Y;
+                copy.Touch1Active = _telemetry.Touch1Active;
+                copy.Touch1X = _telemetry.Touch1X;
+                copy.Touch1Y = _telemetry.Touch1Y;
+                copy.BatteryPercent = _telemetry.BatteryPercent;
+                copy.ChargingState = _telemetry.ChargingState;
+                copy.HeadphonesConnected = _telemetry.HeadphonesConnected;
+                copy.MicConnected = _telemetry.MicConnected;
+                return copy;
+            }
+        }
+
+        public ControllerProfile GetCurrentProfileSnapshot()
+        {
+            lock (_stateLock)
+            {
+                return _currentProfile != null ? _currentProfile.Clone() : null;
+            }
+        }
+
+        public void SetRumble(byte left, byte right)
+        {
+            ControllerProfile prof;
+            lock (_stateLock)
+            {
+                _motorLeft = left;
+                _motorRight = right;
+                prof = _currentProfile != null ? _currentProfile.Clone() : ControllerProfile.CreateDefaultForMac(Info.MacAddress);
+            }
+            SendProfileInternal(prof, prof.ColorR, prof.ColorG, prof.ColorB, false);
+        }
+
+        public bool ApplyProfile(ControllerProfile profile, bool forceLightbarSetup)
+        {
+            if (profile == null) return false;
+            ControllerProfile clone = profile.Clone();
+            byte r = clone.ColorR;
+            byte g = clone.ColorG;
+            byte b = clone.ColorB;
+
+            if (string.Equals(clone.LightbarMode, "Battery", StringComparison.OrdinalIgnoreCase))
+            {
+                ComputeBatteryColor(out r, out g, out b);
+            }
+
+            lock (_stateLock)
+            {
+                _currentProfile = clone;
+            }
+            return SendProfileInternal(clone, r, g, b, forceLightbarSetup);
+        }
+
+        public void ApplyEmulationMode(ViGEmBusConnection vigemBus, string exePath, ControllerProfile prof, bool allowUac)
+        {
+            if (!IsAlive || prof == null) return;
+
+            string mode = prof.EmulationMode;
+            if (!string.Equals(mode, "DS4", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(mode, "Xbox360", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = "Native";
+            }
+
+            if (string.Equals(mode, "Native", StringComparison.OrdinalIgnoreCase))
+            {
+                UnplugVirtualPad();
+                if (IsHiddenInHidHide)
+                {
+                    string unhideMsg;
+                    bool needsAdmin;
+                    if (HidHideManager.UnhideController(DeviceInstanceId, allowUac, out unhideMsg, out needsAdmin))
+                    {
+                        IsHiddenInHidHide = false;
+                        HidHideNeedsAdmin = false;
+                    }
+                    else
+                    {
+                        HidHideNeedsAdmin = needsAdmin;
+                    }
+                }
+                else
+                {
+                    HidHideNeedsAdmin = false;
+                }
+                ActiveEmulationMode = "Native";
+                EmulationStatusMessage = "Modo Nativo PS5 activo: los juegos compatibles ven tu DualSense real.";
+                return;
+            }
+
+            // Modos virtuales DS4 / Xbox360
+            string hidStatus = "";
+            if (!prof.DisableAutoHidHide)
+            {
+                if (HidHideManager.IsInstalled)
+                {
+                    if (!IsHiddenInHidHide)
+                    {
+                        string hidMsg;
+                        bool needsAdmin;
+                        bool hidOk = HidHideManager.HideController(exePath, DeviceInstanceId, allowUac, out hidMsg, out needsAdmin);
+                        IsHiddenInHidHide = hidOk;
+                        HidHideNeedsAdmin = needsAdmin;
+                        hidStatus = hidOk
+                            ? "HidHide ocultó el mando físico (sin doble mando)."
+                            : hidMsg;
+                    }
+                    else
+                    {
+                        HidHideNeedsAdmin = false;
+                        hidStatus = "HidHide ocultó el mando físico (sin doble mando).";
+                    }
+                }
+                else
+                {
+                    HidHideNeedsAdmin = false;
+                    hidStatus = "HidHide no detectado (podría verse doble mando).";
+                }
+            }
+            else
+            {
+                if (IsHiddenInHidHide)
+                {
+                    string unhideMsg;
+                    bool needsAdmin;
+                    if (HidHideManager.UnhideController(DeviceInstanceId, allowUac, out unhideMsg, out needsAdmin))
+                    {
+                        IsHiddenInHidHide = false;
+                    }
+                }
+                HidHideNeedsAdmin = false;
+                hidStatus = "HidHide automático desactivado.";
+            }
+
+            string busErr;
+            if (!vigemBus.EnsureConnected(out busErr))
+            {
+                ActiveEmulationMode = "Native";
+                EmulationStatusMessage = busErr;
+                return;
+            }
+
+            VirtualGamepadType desiredType = string.Equals(mode, "DS4", StringComparison.OrdinalIgnoreCase)
+                ? VirtualGamepadType.DualShock4Wired
+                : VirtualGamepadType.Xbox360Wired;
+
+            try
+            {
+                lock (_vpadLock)
+                {
+                    if (_virtualPad == null || _virtualPad.TargetType != desiredType)
+                    {
+                        if (_virtualPad != null)
+                        {
+                            _virtualPad.RumbleReceived -= OnVirtualGamepadRumble;
+                            _virtualPad.Dispose();
+                            _virtualPad = null;
+                        }
+                        _virtualPad = new VirtualGamepadSession(vigemBus, desiredType);
+                        _virtualPad.RumbleReceived += OnVirtualGamepadRumble;
+                    }
+                }
+
+                ActiveEmulationMode = desiredType == VirtualGamepadType.DualShock4Wired ? "DS4" : "Xbox360";
+                string label = desiredType == VirtualGamepadType.DualShock4Wired ? "PlayStation (DS4)" : "Xbox 360";
+                EmulationStatusMessage = string.Format("Emulando {0} · {1}", label, hidStatus);
+
+                DualSenseTelemetry snap = GetTelemetrySnapshot();
+                if (snap.TimestampUtc != DateTime.MinValue)
+                {
+                    lock (_vpadLock)
+                    {
+                        if (_virtualPad != null) _virtualPad.SubmitTelemetry(snap);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                EmulationStatusMessage = "Error al crear mando virtual: " + ex.Message;
+            }
+        }
+
+        private void UnplugVirtualPad()
+        {
+            lock (_vpadLock)
+            {
+                if (_virtualPad != null)
+                {
+                    _virtualPad.RumbleReceived -= OnVirtualGamepadRumble;
+                    _virtualPad.Dispose();
+                    _virtualPad = null;
+                }
+            }
+            if (_lastGameRumbleL != 0 || _lastGameRumbleR != 0)
+            {
+                _lastGameRumbleL = 0;
+                _lastGameRumbleR = 0;
+                SetRumble(0, 0);
+            }
+        }
+
+        private void OnVirtualGamepadRumble(byte largeMotor, byte smallMotor)
+        {
+            ControllerProfile prof = GetCurrentProfileSnapshot();
+            if (prof != null && prof.DisableGameRumble) return;
+            if (_lastGameRumbleL == largeMotor && _lastGameRumbleR == smallMotor) return;
+            _lastGameRumbleL = largeMotor;
+            _lastGameRumbleR = smallMotor;
+            SetRumble(largeMotor, smallMotor);
+        }
+
+        public void TickDynamicEffect(double elapsedSeconds)
+        {
+            if (!IsAlive) return;
+            ControllerProfile prof;
+            lock (_stateLock)
+            {
+                if (_currentProfile == null) return;
+                if (string.Equals(_currentProfile.LightbarMode, "Solid", StringComparison.OrdinalIgnoreCase)) return;
+                prof = _currentProfile.Clone();
+            }
+
+            byte r = prof.ColorR;
+            byte g = prof.ColorG;
+            byte b = prof.ColorB;
+
+            if (string.Equals(prof.LightbarMode, "Breathing", StringComparison.OrdinalIgnoreCase))
+            {
+                double wave = 0.5 * (1.0 + Math.Sin(elapsedSeconds * 2.4));
+                double factor = 0.08 + 0.92 * (wave * wave);
+                r = (byte)Math.Round(prof.ColorR * factor);
+                g = (byte)Math.Round(prof.ColorG * factor);
+                b = (byte)Math.Round(prof.ColorB * factor);
+            }
+            else if (string.Equals(prof.LightbarMode, "Rainbow", StringComparison.OrdinalIgnoreCase))
+            {
+                double hue = (elapsedSeconds * 55.0) % 360.0;
+                HsvToRgb(hue, 1.0, 1.0, out r, out g, out b);
+            }
+            else if (string.Equals(prof.LightbarMode, "Battery", StringComparison.OrdinalIgnoreCase))
+            {
+                ComputeBatteryColor(out r, out g, out b);
+            }
+
+            if (_hasSentColor && _lastSentR == r && _lastSentG == g && _lastSentB == b)
+            {
+                return;
+            }
+            SendProfileInternal(prof, r, g, b, false);
+        }
+
+        private void ComputeBatteryColor(out byte r, out byte g, out byte b)
+        {
+            DualSenseTelemetry t = GetTelemetrySnapshot();
+            if (t.ChargingState == 1)
+            {
+                r = 255; g = 140; b = 0;
+                return;
+            }
+            int pct = t.BatteryPercent;
+            if (pct < 0) { r = 0; g = 120; b = 255; }
+            else if (pct >= 65) { r = 0; g = 220; b = 80; }
+            else if (pct >= 30) { r = 255; g = 175; b = 0; }
+            else { r = 255; g = 25; b = 25; }
+        }
+
+        private static void HsvToRgb(double h, double s, double v, out byte r, out byte g, out byte b)
+        {
+            double c = v * s;
+            double x = c * (1.0 - Math.Abs((h / 60.0) % 2.0 - 1.0));
+            double m = v - c;
+            double rr = 0, gg = 0, bb = 0;
+            if (h < 60) { rr = c; gg = x; bb = 0; }
+            else if (h < 120) { rr = x; gg = c; bb = 0; }
+            else if (h < 180) { rr = 0; gg = c; bb = x; }
+            else if (h < 240) { rr = 0; gg = x; bb = c; }
+            else if (h < 300) { rr = x; gg = 0; bb = c; }
+            else { rr = c; gg = 0; bb = x; }
+
+            r = (byte)Math.Round((rr + m) * 255.0);
+            g = (byte)Math.Round((gg + m) * 255.0);
+            b = (byte)Math.Round((bb + m) * 255.0);
+        }
+
+        private bool SendProfileInternal(ControllerProfile prof, byte r, byte g, byte b, bool forceLightbarSetup)
+        {
+            if (!IsAlive) return false;
+
+            byte rawR = r;
+            byte rawG = g;
+            byte rawB = b;
+            byte outR = r;
+            byte outG = g;
+            byte outB = b;
+            if (!prof.DisableLedCalibration)
+            {
+                DualSenseProtocol.ApplyLedCalibration(r, g, b, out outR, out outG, out outB);
+            }
+
+            DualSenseOutputState st = new DualSenseOutputState();
+            st.LightbarR = outR;
+            st.LightbarG = outG;
+            st.LightbarB = outB;
+            st.PlayerLedsMask = prof.PlayerLedsMask;
+            st.PlayerLedBrightness = prof.PlayerLedBrightness;
+            st.MuteLedMode = prof.MuteLedMode;
+            st.ForceLightbarSetup = forceLightbarSetup;
+
+            lock (_stateLock)
+            {
+                st.MotorLeft = _motorLeft;
+                st.MotorRight = _motorRight;
+            }
+
+            if (prof.RightTrigger != null)
+            {
+                st.RightTrigger.Mode = prof.RightTrigger.Mode;
+                st.RightTrigger.Param1 = prof.RightTrigger.Param1;
+                st.RightTrigger.Param2 = prof.RightTrigger.Param2;
+                st.RightTrigger.Param3 = prof.RightTrigger.Param3;
+            }
+
+            TriggerConfig leftSrc = prof.LinkTriggers ? prof.RightTrigger : prof.LeftTrigger;
+            if (leftSrc != null)
+            {
+                st.LeftTrigger.Mode = leftSrc.Mode;
+                st.LeftTrigger.Param1 = leftSrc.Param1;
+                st.LeftTrigger.Param2 = leftSrc.Param2;
+                st.LeftTrigger.Param3 = leftSrc.Param3;
+            }
+
+            lock (_ioLock)
+            {
+                if (!IsAlive) return false;
+
+                if (!_sentLightbarSetupOff)
+                {
+                    byte[] setupPkt = DualSenseProtocol.BuildLightbarSetupOffPacket(Info.IsBluetooth, Info.OutputReportByteLength, ref _sequence);
+                    int setupWritten;
+                    int setupErr;
+                    if (NativeHid.WriteOverlapped(_handle, setupPkt, 1200, out setupWritten, out setupErr))
+                    {
+                        _sentLightbarSetupOff = true;
+                        Thread.Sleep(30);
+                    }
+                }
+
+                byte[] pkt = DualSenseProtocol.BuildOutputPacket(Info.IsBluetooth, Info.OutputReportByteLength, ref _sequence, st);
+                int written;
+                int err;
+                bool ok = NativeHid.WriteOverlapped(_handle, pkt, 1200, out written, out err);
+                if (!ok)
+                {
+                    if (err == 1167 || err == 31 || err == 6 || err == 2)
+                    {
+                        MarkDead();
+                    }
+                    return false;
+                }
+                _lastSentR = rawR;
+                _lastSentG = rawG;
+                _lastSentB = rawB;
+                _hasSentColor = true;
+                return true;
+            }
+        }
+
+        private void ReadLoop()
+        {
+            byte[] buf = new byte[Math.Max(78, Info.InputReportByteLength)];
+            int basic01Count = 0;
+            bool retried05 = false;
+
+            while (!_stopRequested && !_isDead)
+            {
+                int read;
+                int err;
+                bool ok = NativeHid.ReadOverlapped(_handle, buf, 250, out read, out err);
+                if (!ok)
+                {
+                    if (err == 1460)
+                    {
+                        Thread.Sleep(20);
+                        continue;
+                    }
+                    if (err == 1167 || err == 31 || err == 6 || err == 2 || err == 995)
+                    {
+                        MarkDead();
+                        break;
+                    }
+                    Thread.Sleep(40);
+                    continue;
+                }
+
+                if (read > 0)
+                {
+                    if (Info.IsBluetooth && buf[0] == 0x01)
+                    {
+                        basic01Count++;
+                        if (basic01Count >= 8 && !retried05)
+                        {
+                            retried05 = true;
+                            byte[] dummy;
+                            NativeHid.GetFeatureReport(_handle, 0x05, Info.FeatureReportByteLength, out dummy);
+                        }
+                    }
+
+                    DualSenseTelemetry parsed;
+                    if (DualSenseProtocol.TryParseInputReport(buf, read, Info.IsBluetooth, out parsed))
+                    {
+                        lock (_telemetryLock)
+                        {
+                            if (parsed.BatteryPercent < 0 && _telemetry.BatteryPercent >= 0)
+                            {
+                                parsed.BatteryPercent = _telemetry.BatteryPercent;
+                                parsed.ChargingState = _telemetry.ChargingState;
+                            }
+                            _telemetry = parsed;
+                        }
+
+                        VirtualGamepadSession vpad;
+                        lock (_vpadLock)
+                        {
+                            vpad = _virtualPad;
+                        }
+                        if (vpad != null)
+                        {
+                            try
+                            {
+                                vpad.SubmitTelemetry(parsed);
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private void MarkDead()
+        {
+            if (_isDead) return;
+            _isDead = true;
+            Action<string> handler = DeviceDisconnected;
+            if (handler != null)
+            {
+                try { handler(Info.MacAddress); } catch { }
+            }
+        }
+
+        public void Dispose()
+        {
+            _stopRequested = true;
+            UnplugVirtualPad();
+            try
+            {
+                if (_handle != null && !_handle.IsInvalid && !_handle.IsClosed)
+                {
+                    _handle.Dispose();
+                }
+            }
+            catch
+            {
+            }
+            if (_readerThread != null && _readerThread.IsAlive && Thread.CurrentThread != _readerThread)
+            {
+                try { _readerThread.Join(600); } catch { }
+            }
+        }
+    }
+
+    public sealed class ControllerManager : IDisposable
+    {
+        private readonly ProfileStore _store;
+        private readonly string _exePath;
+        private readonly object _sync = new object();
+        private readonly Dictionary<string, ActiveController> _controllers = new Dictionary<string, ActiveController>(StringComparer.OrdinalIgnoreCase);
+        private readonly ViGEmBusConnection _vigemBus = new ViGEmBusConnection();
+        private readonly DateTime _startTimeUtc = DateTime.UtcNow;
+
+        public event Action ControllersChanged;
+
+        public ControllerManager(ProfileStore store)
+            : this(store, Assembly.GetExecutingAssembly().Location)
+        {
+        }
+
+        public ControllerManager(ProfileStore store, string exePath)
+        {
+            _store = store;
+            _exePath = exePath;
+        }
+
+        public void ScanDevices()
+        {
+            List<DualSenseDeviceInfo> found = NativeHid.EnumerateDualSenseDevices();
+            bool changed = false;
+            List<ActiveController> newlyConnected = new List<ActiveController>();
+
+            lock (_sync)
+            {
+                List<string> toRemove = new List<string>();
+                foreach (KeyValuePair<string, ActiveController> kv in _controllers)
+                {
+                    if (!kv.Value.IsAlive)
+                    {
+                        toRemove.Add(kv.Key);
+                    }
+                }
+
+                HashSet<string> presentMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < found.Count; i++)
+                {
+                    presentMacs.Add(found[i].MacAddress);
+                }
+                foreach (KeyValuePair<string, ActiveController> kv in _controllers)
+                {
+                    if (!presentMacs.Contains(kv.Key) && !toRemove.Contains(kv.Key))
+                    {
+                        toRemove.Add(kv.Key);
+                    }
+                }
+
+                for (int i = 0; i < toRemove.Count; i++)
+                {
+                    string mac = toRemove[i];
+                    ActiveController old;
+                    if (_controllers.TryGetValue(mac, out old))
+                    {
+                        _controllers.Remove(mac);
+                        old.Dispose();
+                        changed = true;
+                    }
+                }
+
+                for (int i = 0; i < found.Count; i++)
+                {
+                    DualSenseDeviceInfo dev = found[i];
+                    if (_controllers.ContainsKey(dev.MacAddress))
+                    {
+                        continue;
+                    }
+
+                    ActiveController ac = new ActiveController(dev);
+                    if (!ac.IsAlive)
+                    {
+                        ac.Dispose();
+                        continue;
+                    }
+
+                    ac.DeviceDisconnected += OnActiveDeviceDisconnected;
+                    _controllers[dev.MacAddress] = ac;
+                    newlyConnected.Add(ac);
+                    changed = true;
+                }
+            }
+
+            for (int i = 0; i < newlyConnected.Count; i++)
+            {
+                ActiveController ac = newlyConnected[i];
+                ControllerProfile prof = _store.GetProfile(ac.Info.MacAddress);
+                if (prof == null)
+                {
+                    prof = ControllerProfile.CreateDefaultForMac(ac.Info.MacAddress);
+                    _store.UpsertProfile(prof);
+                }
+                else
+                {
+                    prof.LastSeenUtc = DateTime.UtcNow.ToString("o");
+                    _store.UpsertProfile(prof);
+                }
+
+                if (prof.AutoApplyOnConnect)
+                {
+                    ac.ApplyProfile(prof, true);
+                    ac.ApplyEmulationMode(_vigemBus, _exePath, prof, false);
+                    ScheduleDelayedReapply(ac, prof);
+                }
+            }
+
+            if (changed)
+            {
+                RaiseControllersChanged();
+            }
+        }
+
+        private void ScheduleDelayedReapply(ActiveController ac, ControllerProfile prof)
+        {
+            ControllerProfile profCopy = prof.Clone();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                Thread.Sleep(350);
+                if (ac.IsAlive)
+                {
+                    ac.ApplyProfile(profCopy, true);
+                }
+            });
+        }
+
+        private void OnActiveDeviceDisconnected(string mac)
+        {
+            bool removed = false;
+            lock (_sync)
+            {
+                ActiveController ac;
+                if (_controllers.TryGetValue(mac, out ac))
+                {
+                    _controllers.Remove(mac);
+                    ThreadPool.QueueUserWorkItem(delegate { ac.Dispose(); });
+                    removed = true;
+                }
+            }
+            if (removed)
+            {
+                RaiseControllersChanged();
+            }
+        }
+
+        private void RaiseControllersChanged()
+        {
+            Action handler = ControllersChanged;
+            if (handler != null)
+            {
+                try { handler(); } catch { }
+            }
+        }
+
+        public List<ActiveController> GetConnectedControllers()
+        {
+            lock (_sync)
+            {
+                return new List<ActiveController>(_controllers.Values);
+            }
+        }
+
+        public ActiveController GetActive(string mac)
+        {
+            if (string.IsNullOrEmpty(mac)) return null;
+            string norm = NativeHid.FormatMac(mac);
+            lock (_sync)
+            {
+                ActiveController ac;
+                if (_controllers.TryGetValue(norm, out ac) && ac.IsAlive)
+                {
+                    return ac;
+                }
+                return null;
+            }
+        }
+
+        public bool ApplyProfile(string mac, ControllerProfile profile, bool forceLightbarSetup)
+        {
+            ActiveController ac = GetActive(mac);
+            if (ac == null) return false;
+            return ac.ApplyProfile(profile, forceLightbarSetup);
+        }
+
+        public void ApplyEmulationMode(string mac, ControllerProfile profile, bool allowUac)
+        {
+            ActiveController ac = GetActive(mac);
+            if (ac == null) return;
+            ac.ApplyEmulationMode(_vigemBus, _exePath, profile, allowUac);
+        }
+
+        public void SetRumble(string mac, byte left, byte right)
+        {
+            ActiveController ac = GetActive(mac);
+            if (ac != null)
+            {
+                ac.SetRumble(left, right);
+            }
+        }
+
+        public void StopRumble(string mac)
+        {
+            SetRumble(mac, 0, 0);
+        }
+
+        public void ReapplyAllProfiles()
+        {
+            List<ActiveController> active = GetConnectedControllers();
+            for (int i = 0; i < active.Count; i++)
+            {
+                ControllerProfile prof = _store.GetProfile(active[i].Info.MacAddress);
+                if (prof != null)
+                {
+                    active[i].ApplyProfile(prof, true);
+                    active[i].ApplyEmulationMode(_vigemBus, _exePath, prof, false);
+                }
+            }
+        }
+
+        public bool DisconnectBluetooth(string mac)
+        {
+            ActiveController ac = GetActive(mac);
+            bool disconnected = NativeHid.DisconnectBluetoothDevice(mac);
+            if (ac != null && disconnected)
+            {
+                OnActiveDeviceDisconnected(ac.Info.MacAddress);
+            }
+            return disconnected;
+        }
+
+        public void TickEffects()
+        {
+            double elapsed = (DateTime.UtcNow - _startTimeUtc).TotalSeconds;
+            List<ActiveController> active = GetConnectedControllers();
+            for (int i = 0; i < active.Count; i++)
+            {
+                active[i].TickDynamicEffect(elapsed);
+            }
+        }
+
+        public void Dispose()
+        {
+            List<ActiveController> active;
+            lock (_sync)
+            {
+                active = new List<ActiveController>(_controllers.Values);
+                _controllers.Clear();
+            }
+            for (int i = 0; i < active.Count; i++)
+            {
+                active[i].Dispose();
+            }
+            _vigemBus.Dispose();
+            HidHideManager.UnhideAllTracked(false);
+        }
+    }
+}
