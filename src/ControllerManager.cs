@@ -1,11 +1,129 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
 using System.Reflection;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 namespace DualSenseHub
 {
+    public static class RainbowEngine
+    {
+        public static readonly Color[] PaletteColors = new Color[]
+        {
+            Color.FromArgb(255, 0, 0),     // 0: Rojo
+            Color.FromArgb(255, 95, 0),    // 1: Naranja
+            Color.FromArgb(255, 225, 0),   // 2: Amarillo
+            Color.FromArgb(0, 235, 40),    // 3: Verde
+            Color.FromArgb(0, 220, 255),   // 4: Cian
+            Color.FromArgb(0, 75, 255),    // 5: Azul
+            Color.FromArgb(210, 0, 255),   // 6: Morado
+            Color.FromArgb(255, 255, 255)  // 7: Blanco
+        };
+
+        public static readonly string[] PaletteNames = new string[]
+        {
+            "Rojo", "Naranja", "Amarillo", "Verde", "Cian", "Azul", "Morado", "Blanco"
+        };
+
+        public static string GetFirstEnabledColorName(byte mask)
+        {
+            byte m = mask == 0 ? (byte)0x7F : mask;
+            for (int i = 0; i < PaletteNames.Length; i++)
+            {
+                if ((m & (1 << i)) != 0)
+                {
+                    return PaletteNames[i];
+                }
+            }
+            return PaletteNames[0];
+        }
+
+        public static void HsvToRgb(double h, double s, double v, out byte r, out byte g, out byte b)
+        {
+            double hn = ((h % 360.0) + 360.0) % 360.0;
+            double c = v * s;
+            double x = c * (1.0 - Math.Abs((hn / 60.0) % 2.0 - 1.0));
+            double m = v - c;
+            double rr = 0, gg = 0, bb = 0;
+            if (hn < 60) { rr = c; gg = x; bb = 0; }
+            else if (hn < 120) { rr = x; gg = c; bb = 0; }
+            else if (hn < 180) { rr = 0; gg = c; bb = x; }
+            else if (hn < 240) { rr = 0; gg = x; bb = c; }
+            else if (hn < 300) { rr = x; gg = 0; bb = c; }
+            else { rr = c; gg = 0; bb = x; }
+
+            r = (byte)Math.Round((rr + m) * 255.0);
+            g = (byte)Math.Round((gg + m) * 255.0);
+            b = (byte)Math.Round((bb + m) * 255.0);
+        }
+
+        public static void ComputeColor(ControllerProfile prof, double elapsedSeconds, double syncOriginSec, out byte r, out byte g, out byte b)
+        {
+            if (prof == null || !prof.RainbowSyncEnabled)
+            {
+                double hue = ((elapsedSeconds * 55.0) % 360.0 + 360.0) % 360.0;
+                HsvToRgb(hue, 1.0, 1.0, out r, out g, out b);
+                return;
+            }
+
+            double period = prof.RainbowCycleSeconds;
+            if (double.IsNaN(period) || double.IsInfinity(period) || period < 1.0) period = 6.5;
+            if (period > 30.0) period = 30.0;
+
+            double dt = elapsedSeconds - syncOriginSec;
+            double phaseNorm = (((dt / period) + (prof.RainbowPhaseOffsetDeg / 360.0)) % 1.0 + 1.0) % 1.0;
+            if (prof.RainbowReverse)
+            {
+                phaseNorm = (1.0 - phaseNorm) % 1.0;
+                if (phaseNorm < 0.0) phaseNorm += 1.0;
+            }
+
+            string style = prof.RainbowStyle ?? "Smooth";
+            if (string.Equals(style, "PaletteFade", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(style, "PaletteStep", StringComparison.OrdinalIgnoreCase))
+            {
+                byte mask = prof.RainbowColorsMask == 0 ? (byte)0x7F : prof.RainbowColorsMask;
+                List<Color> active = new List<Color>(8);
+                for (int i = 0; i < PaletteColors.Length; i++)
+                {
+                    if ((mask & (1 << i)) != 0) active.Add(PaletteColors[i]);
+                }
+                if (active.Count == 0) active.Add(PaletteColors[0]);
+                if (active.Count == 1)
+                {
+                    r = active[0].R;
+                    g = active[0].G;
+                    b = active[0].B;
+                    return;
+                }
+
+                double pos = phaseNorm * active.Count;
+                int idx = ((int)Math.Floor(pos)) % active.Count;
+                if (idx < 0) idx += active.Count;
+
+                if (string.Equals(style, "PaletteStep", StringComparison.OrdinalIgnoreCase))
+                {
+                    Color c = active[idx];
+                    r = c.R; g = c.G; b = c.B;
+                    return;
+                }
+
+                int next = (idx + 1) % active.Count;
+                double frac = pos - Math.Floor(pos);
+                Color c1 = active[idx];
+                Color c2 = active[next];
+                r = (byte)Math.Round(c1.R + (c2.R - c1.R) * frac);
+                g = (byte)Math.Round(c1.G + (c2.G - c1.G) * frac);
+                b = (byte)Math.Round(c1.B + (c2.B - c1.B) * frac);
+                return;
+            }
+
+            HsvToRgb(phaseNorm * 360.0, 1.0, 1.0, out r, out g, out b);
+        }
+    }
+
     public sealed class ActiveController : IDisposable
     {
         private readonly object _ioLock = new object();
@@ -29,6 +147,8 @@ namespace DualSenseHub
         private VirtualGamepadSession _virtualPad;
         private byte _lastGameRumbleL;
         private byte _lastGameRumbleR;
+        private double _rainbowSyncOriginSec;
+        private bool _firmwareQueried;
 
         public DualSenseDeviceInfo Info { get; private set; }
         public string DeviceInstanceId { get; private set; }
@@ -124,6 +244,30 @@ namespace DualSenseHub
             SendProfileInternal(prof, prof.ColorR, prof.ColorG, prof.ColorB, false);
         }
 
+        public void ResetRainbowSyncOrigin(double currentClockSeconds)
+        {
+            lock (_stateLock)
+            {
+                _rainbowSyncOriginSec = currentClockSeconds;
+            }
+        }
+
+        public double GetRainbowSyncOrigin()
+        {
+            lock (_stateLock)
+            {
+                return _rainbowSyncOriginSec;
+            }
+        }
+
+        public Color GetLastSentColor()
+        {
+            lock (_stateLock)
+            {
+                return _hasSentColor ? Color.FromArgb(_lastSentR, _lastSentG, _lastSentB) : Color.FromArgb(0, 100, 255);
+            }
+        }
+
         public bool ApplyProfile(ControllerProfile profile, bool forceLightbarSetup)
         {
             if (profile == null) return false;
@@ -135,6 +279,18 @@ namespace DualSenseHub
             if (string.Equals(clone.LightbarMode, "Battery", StringComparison.OrdinalIgnoreCase))
             {
                 ComputeBatteryColor(out r, out g, out b);
+            }
+            else if (string.Equals(clone.LightbarMode, "Rainbow", StringComparison.OrdinalIgnoreCase))
+            {
+                lock (_stateLock)
+                {
+                    if (_hasSentColor)
+                    {
+                        r = _lastSentR;
+                        g = _lastSentG;
+                        b = _lastSentB;
+                    }
+                }
             }
 
             lock (_stateLock)
@@ -306,11 +462,13 @@ namespace DualSenseHub
         {
             if (!IsAlive) return;
             ControllerProfile prof;
+            double syncOrigin;
             lock (_stateLock)
             {
                 if (_currentProfile == null) return;
                 if (string.Equals(_currentProfile.LightbarMode, "Solid", StringComparison.OrdinalIgnoreCase)) return;
                 prof = _currentProfile.Clone();
+                syncOrigin = _rainbowSyncOriginSec;
             }
 
             byte r = prof.ColorR;
@@ -327,8 +485,7 @@ namespace DualSenseHub
             }
             else if (string.Equals(prof.LightbarMode, "Rainbow", StringComparison.OrdinalIgnoreCase))
             {
-                double hue = (elapsedSeconds * 55.0) % 360.0;
-                HsvToRgb(hue, 1.0, 1.0, out r, out g, out b);
+                RainbowEngine.ComputeColor(prof, elapsedSeconds, syncOrigin, out r, out g, out b);
             }
             else if (string.Equals(prof.LightbarMode, "Battery", StringComparison.OrdinalIgnoreCase))
             {
@@ -339,7 +496,7 @@ namespace DualSenseHub
             {
                 return;
             }
-            SendProfileInternal(prof, r, g, b, false);
+            SendProfileInternal(prof, r, g, b, false, true, 300);
         }
 
         private void ComputeBatteryColor(out byte r, out byte g, out byte b)
@@ -376,6 +533,11 @@ namespace DualSenseHub
         }
 
         private bool SendProfileInternal(ControllerProfile prof, byte r, byte g, byte b, bool forceLightbarSetup)
+        {
+            return SendProfileInternal(prof, r, g, b, forceLightbarSetup, false, 500);
+        }
+
+        private bool SendProfileInternal(ControllerProfile prof, byte r, byte g, byte b, bool forceLightbarSetup, bool skipIfBusy, int writeTimeoutMs)
         {
             if (!IsAlive) return false;
 
@@ -422,8 +584,18 @@ namespace DualSenseHub
                 st.LeftTrigger.Param3 = leftSrc.Param3;
             }
 
-            lock (_ioLock)
+            bool lockTaken = false;
+            try
             {
+                if (skipIfBusy)
+                {
+                    Monitor.TryEnter(_ioLock, 0, ref lockTaken);
+                }
+                else
+                {
+                    Monitor.Enter(_ioLock, ref lockTaken);
+                }
+                if (!lockTaken) return false;
                 if (!IsAlive) return false;
 
                 if (!_sentLightbarSetupOff)
@@ -431,7 +603,8 @@ namespace DualSenseHub
                     byte[] setupPkt = DualSenseProtocol.BuildLightbarSetupOffPacket(Info.IsBluetooth, Info.OutputReportByteLength, ref _sequence);
                     int setupWritten;
                     int setupErr;
-                    if (NativeHid.WriteOverlapped(_handle, setupPkt, 1200, out setupWritten, out setupErr))
+                    int setupTimeout = Math.Min(writeTimeoutMs, 400);
+                    if (NativeHid.WriteOverlapped(_handle, setupPkt, setupTimeout, out setupWritten, out setupErr))
                     {
                         _sentLightbarSetupOff = true;
                         Thread.Sleep(30);
@@ -441,7 +614,7 @@ namespace DualSenseHub
                 byte[] pkt = DualSenseProtocol.BuildOutputPacket(Info.IsBluetooth, Info.OutputReportByteLength, ref _sequence, st);
                 int written;
                 int err;
-                bool ok = NativeHid.WriteOverlapped(_handle, pkt, 1200, out written, out err);
+                bool ok = NativeHid.WriteOverlapped(_handle, pkt, writeTimeoutMs, out written, out err);
                 if (!ok)
                 {
                     if (err == 1167 || err == 31 || err == 6 || err == 2)
@@ -455,6 +628,13 @@ namespace DualSenseHub
                 _lastSentB = rawB;
                 _hasSentColor = true;
                 return true;
+            }
+            finally
+            {
+                if (lockTaken)
+                {
+                    Monitor.Exit(_ioLock);
+                }
             }
         }
 
@@ -501,6 +681,31 @@ namespace DualSenseHub
                     DualSenseTelemetry parsed;
                     if (DualSenseProtocol.TryParseInputReport(buf, read, Info.IsBluetooth, out parsed))
                     {
+                        if (!_firmwareQueried)
+                        {
+                            _firmwareQueried = true;
+                            if (string.IsNullOrEmpty(Info.FirmwareSummary))
+                            {
+                                ThreadPool.QueueUserWorkItem(delegate
+                                {
+                                    try
+                                    {
+                                        if (IsAlive && string.IsNullOrEmpty(Info.FirmwareSummary))
+                                        {
+                                            string fw = NativeHid.ReadFirmwareSummary(_handle, Info.FeatureReportByteLength);
+                                            if (!string.IsNullOrEmpty(fw))
+                                            {
+                                                Info.FirmwareSummary = fw;
+                                            }
+                                        }
+                                    }
+                                    catch
+                                    {
+                                    }
+                                });
+                            }
+                        }
+
                         lock (_telemetryLock)
                         {
                             if (parsed.BatteryPercent < 0 && _telemetry.BatteryPercent >= 0)
@@ -565,12 +770,32 @@ namespace DualSenseHub
 
     public sealed class ControllerManager : IDisposable
     {
+        private sealed class PendingProfileApply
+        {
+            public ControllerProfile Profile;
+            public bool ForceSetup;
+            public bool Busy;
+        }
+
         private readonly ProfileStore _store;
         private readonly string _exePath;
         private readonly object _sync = new object();
         private readonly Dictionary<string, ActiveController> _controllers = new Dictionary<string, ActiveController>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTime> _failedPathCooldown = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private readonly object _pendingApplyLock = new object();
+        private readonly Dictionary<string, PendingProfileApply> _pendingApplies = new Dictionary<string, PendingProfileApply>(StringComparer.OrdinalIgnoreCase);
         private readonly ViGEmBusConnection _vigemBus = new ViGEmBusConnection();
-        private readonly DateTime _startTimeUtc = DateTime.UtcNow;
+        private readonly Stopwatch _effectClock = Stopwatch.StartNew();
+        private readonly ManualResetEvent _effectsStopEvent = new ManualResetEvent(false);
+        private readonly Thread _effectsThread;
+        private int _scanInProgress;
+        private volatile bool _rescanRequested;
+        private volatile bool _disposed;
+
+        public double EffectClockSeconds
+        {
+            get { return _effectClock.Elapsed.TotalSeconds; }
+        }
 
         public event Action ControllersChanged;
 
@@ -583,33 +808,91 @@ namespace DualSenseHub
         {
             _store = store;
             _exePath = exePath;
+            _effectsThread = new Thread(EffectsLoop);
+            _effectsThread.IsBackground = true;
+            _effectsThread.Name = "DSEffectsLoop";
+            _effectsThread.Start();
+        }
+
+        private void EffectsLoop()
+        {
+            while (!_disposed)
+            {
+                try
+                {
+                    if (_effectsStopEvent.WaitOne(40)) break;
+                    if (!_disposed)
+                    {
+                        TickEffects();
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        public void InvalidateFailedPaths()
+        {
+            lock (_sync)
+            {
+                _failedPathCooldown.Clear();
+            }
+        }
+
+        public void ScanDevicesAsync(bool clearFailedCooldown)
+        {
+            if (_disposed) return;
+            if (clearFailedCooldown)
+            {
+                InvalidateFailedPaths();
+            }
+            _rescanRequested = true;
+            if (Interlocked.CompareExchange(ref _scanInProgress, 1, 0) != 0)
+            {
+                return;
+            }
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    while (_rescanRequested && !_disposed)
+                    {
+                        _rescanRequested = false;
+                        ScanDevices();
+                    }
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _scanInProgress, 0);
+                    if (_rescanRequested && !_disposed)
+                    {
+                        ScanDevicesAsync(false);
+                    }
+                }
+            });
         }
 
         public void ScanDevices()
         {
-            List<DualSenseDeviceInfo> found = NativeHid.EnumerateDualSenseDevices();
+            if (_disposed) return;
+            List<string> candidatePaths = NativeHid.EnumerateDualSensePaths();
+            HashSet<string> presentPaths = new HashSet<string>(candidatePaths, StringComparer.OrdinalIgnoreCase);
             bool changed = false;
-            List<ActiveController> newlyConnected = new List<ActiveController>();
+            List<ActiveController> toDispose = new List<ActiveController>();
+            List<string> pathsToProbe = new List<string>();
+            DateTime nowUtc = DateTime.UtcNow;
 
             lock (_sync)
             {
                 List<string> toRemove = new List<string>();
                 foreach (KeyValuePair<string, ActiveController> kv in _controllers)
                 {
-                    if (!kv.Value.IsAlive)
-                    {
-                        toRemove.Add(kv.Key);
-                    }
-                }
-
-                HashSet<string> presentMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < found.Count; i++)
-                {
-                    presentMacs.Add(found[i].MacAddress);
-                }
-                foreach (KeyValuePair<string, ActiveController> kv in _controllers)
-                {
-                    if (!presentMacs.Contains(kv.Key) && !toRemove.Contains(kv.Key))
+                    if (!kv.Value.IsAlive || !presentPaths.Contains(kv.Value.Info.DevicePath))
                     {
                         toRemove.Add(kv.Key);
                     }
@@ -622,30 +905,102 @@ namespace DualSenseHub
                     if (_controllers.TryGetValue(mac, out old))
                     {
                         _controllers.Remove(mac);
-                        old.Dispose();
+                        toDispose.Add(old);
                         changed = true;
                     }
                 }
 
-                for (int i = 0; i < found.Count; i++)
+                HashSet<string> openPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, ActiveController> kv in _controllers)
                 {
-                    DualSenseDeviceInfo dev = found[i];
-                    if (_controllers.ContainsKey(dev.MacAddress))
+                    if (!string.IsNullOrEmpty(kv.Value.Info.DevicePath))
+                    {
+                        openPaths.Add(kv.Value.Info.DevicePath);
+                    }
+                }
+
+                List<string> cooldownExpired = new List<string>();
+                foreach (KeyValuePair<string, DateTime> kv in _failedPathCooldown)
+                {
+                    if (!presentPaths.Contains(kv.Key) || (nowUtc - kv.Value).TotalSeconds > 30.0)
+                    {
+                        cooldownExpired.Add(kv.Key);
+                    }
+                }
+                for (int i = 0; i < cooldownExpired.Count; i++)
+                {
+                    _failedPathCooldown.Remove(cooldownExpired[i]);
+                }
+
+                for (int i = 0; i < candidatePaths.Count; i++)
+                {
+                    string path = candidatePaths[i];
+                    if (openPaths.Contains(path) || _failedPathCooldown.ContainsKey(path))
                     {
                         continue;
                     }
+                    pathsToProbe.Add(path);
+                }
+            }
 
-                    ActiveController ac = new ActiveController(dev);
-                    if (!ac.IsAlive)
+            for (int i = 0; i < toDispose.Count; i++)
+            {
+                try { toDispose[i].Dispose(); } catch { }
+            }
+
+            List<ActiveController> newlyConnected = new List<ActiveController>();
+            for (int i = 0; i < pathsToProbe.Count; i++)
+            {
+                if (_disposed) break;
+                string path = pathsToProbe[i];
+                DualSenseDeviceInfo dev = NativeHid.ProbeDualSenseDevice(path);
+                if (dev == null)
+                {
+                    lock (_sync)
                     {
-                        ac.Dispose();
-                        continue;
+                        _failedPathCooldown[path] = DateTime.UtcNow;
                     }
+                    continue;
+                }
 
-                    ac.DeviceDisconnected += OnActiveDeviceDisconnected;
-                    _controllers[dev.MacAddress] = ac;
+                bool alreadyTracked;
+                lock (_sync)
+                {
+                    _failedPathCooldown.Remove(path);
+                    alreadyTracked = _controllers.ContainsKey(dev.MacAddress);
+                }
+                if (alreadyTracked) continue;
+
+                ActiveController ac = new ActiveController(dev);
+                if (!ac.IsAlive)
+                {
+                    ac.Dispose();
+                    lock (_sync)
+                    {
+                        _failedPathCooldown[path] = DateTime.UtcNow;
+                    }
+                    continue;
+                }
+
+                bool inserted = false;
+                lock (_sync)
+                {
+                    if (!_disposed && !_controllers.ContainsKey(dev.MacAddress))
+                    {
+                        ac.DeviceDisconnected += OnActiveDeviceDisconnected;
+                        _controllers[dev.MacAddress] = ac;
+                        inserted = true;
+                        changed = true;
+                    }
+                }
+
+                if (inserted)
+                {
                     newlyConnected.Add(ac);
-                    changed = true;
+                }
+                else
+                {
+                    ac.Dispose();
                 }
             }
 
@@ -683,10 +1038,16 @@ namespace DualSenseHub
             ControllerProfile profCopy = prof.Clone();
             ThreadPool.QueueUserWorkItem(delegate
             {
-                Thread.Sleep(350);
-                if (ac.IsAlive)
+                try
                 {
-                    ac.ApplyProfile(profCopy, true);
+                    Thread.Sleep(350);
+                    if (!_disposed && ac.IsAlive)
+                    {
+                        ac.ApplyProfile(profCopy, true);
+                    }
+                }
+                catch
+                {
                 }
             });
         }
@@ -700,7 +1061,7 @@ namespace DualSenseHub
                 if (_controllers.TryGetValue(mac, out ac))
                 {
                     _controllers.Remove(mac);
-                    ThreadPool.QueueUserWorkItem(delegate { ac.Dispose(); });
+                    ThreadPool.QueueUserWorkItem(delegate { try { ac.Dispose(); } catch { } });
                     removed = true;
                 }
             }
@@ -749,11 +1110,95 @@ namespace DualSenseHub
             return ac.ApplyProfile(profile, forceLightbarSetup);
         }
 
+        public void ApplyProfileAsync(string mac, ControllerProfile profile, bool forceLightbarSetup)
+        {
+            if (_disposed || string.IsNullOrEmpty(mac) || profile == null) return;
+            string norm = NativeHid.FormatMac(mac);
+            ControllerProfile clone = profile.Clone();
+            bool shouldLaunch = false;
+
+            lock (_pendingApplyLock)
+            {
+                PendingProfileApply entry;
+                if (!_pendingApplies.TryGetValue(norm, out entry))
+                {
+                    entry = new PendingProfileApply();
+                    _pendingApplies[norm] = entry;
+                }
+                entry.Profile = clone;
+                if (forceLightbarSetup) entry.ForceSetup = true;
+                if (!entry.Busy)
+                {
+                    entry.Busy = true;
+                    shouldLaunch = true;
+                }
+            }
+
+            if (shouldLaunch)
+            {
+                ThreadPool.QueueUserWorkItem(delegate { ProcessPendingApply(norm); });
+            }
+        }
+
+        private void ProcessPendingApply(string normMac)
+        {
+            while (!_disposed)
+            {
+                ControllerProfile prof;
+                bool force;
+                lock (_pendingApplyLock)
+                {
+                    PendingProfileApply entry;
+                    if (!_pendingApplies.TryGetValue(normMac, out entry) || entry.Profile == null)
+                    {
+                        if (entry != null) entry.Busy = false;
+                        return;
+                    }
+                    prof = entry.Profile;
+                    force = entry.ForceSetup;
+                    entry.Profile = null;
+                    entry.ForceSetup = false;
+                }
+
+                try
+                {
+                    ApplyProfile(normMac, prof, force);
+                }
+                catch
+                {
+                }
+            }
+        }
+
         public void ApplyEmulationMode(string mac, ControllerProfile profile, bool allowUac)
         {
             ActiveController ac = GetActive(mac);
             if (ac == null) return;
             ac.ApplyEmulationMode(_vigemBus, _exePath, profile, allowUac);
+        }
+
+        public void ApplyEmulationModeAsync(string mac, ControllerProfile profile, bool allowUac, Action onCompleted)
+        {
+            if (_disposed || string.IsNullOrEmpty(mac) || profile == null)
+            {
+                if (onCompleted != null) { try { onCompleted(); } catch { } }
+                return;
+            }
+            ControllerProfile clone = profile.Clone();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    ApplyEmulationMode(mac, clone, allowUac);
+                }
+                catch
+                {
+                }
+                if (onCompleted != null && !_disposed)
+                {
+                    try { onCompleted(); } catch { }
+                }
+            });
         }
 
         public void SetRumble(string mac, byte left, byte right)
@@ -765,9 +1210,23 @@ namespace DualSenseHub
             }
         }
 
+        public void SetRumbleAsync(string mac, byte left, byte right)
+        {
+            if (_disposed || string.IsNullOrEmpty(mac)) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { SetRumble(mac, left, right); } catch { }
+            });
+        }
+
         public void StopRumble(string mac)
         {
             SetRumble(mac, 0, 0);
+        }
+
+        public void StopRumbleAsync(string mac)
+        {
+            SetRumbleAsync(mac, 0, 0);
         }
 
         public void ReapplyAllProfiles()
@@ -784,6 +1243,25 @@ namespace DualSenseHub
             }
         }
 
+        public void ReapplyAllProfilesAsync(Action onCompleted)
+        {
+            if (_disposed) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    ReapplyAllProfiles();
+                }
+                catch
+                {
+                }
+                if (onCompleted != null && !_disposed)
+                {
+                    try { onCompleted(); } catch { }
+                }
+            });
+        }
+
         public bool DisconnectBluetooth(string mac)
         {
             ActiveController ac = GetActive(mac);
@@ -795,9 +1273,63 @@ namespace DualSenseHub
             return disconnected;
         }
 
+        public void DisconnectBluetoothAsync(string mac, Action<bool> onCompleted)
+        {
+            if (_disposed || string.IsNullOrEmpty(mac))
+            {
+                if (onCompleted != null) { try { onCompleted(false); } catch { } }
+                return;
+            }
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool ok = false;
+                try { ok = DisconnectBluetooth(mac); } catch { }
+                if (onCompleted != null && !_disposed)
+                {
+                    try { onCompleted(ok); } catch { }
+                }
+            });
+        }
+
+        public void ResetRainbowSyncOrigin(string mac)
+        {
+            double nowSec = _effectClock.Elapsed.TotalSeconds;
+            ActiveController ac = GetActive(mac);
+            if (ac != null)
+            {
+                ac.ResetRainbowSyncOrigin(nowSec);
+                ac.TickDynamicEffect(nowSec);
+            }
+        }
+
+        public void ResetRainbowSyncOriginAsync(string mac)
+        {
+            if (_disposed || string.IsNullOrEmpty(mac)) return;
+            double nowSec = _effectClock.Elapsed.TotalSeconds;
+            ActiveController ac = GetActive(mac);
+            if (ac != null)
+            {
+                ac.ResetRainbowSyncOrigin(nowSec);
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        if (!_disposed && ac.IsAlive)
+                        {
+                            ac.TickDynamicEffect(nowSec);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                });
+            }
+        }
+
         public void TickEffects()
         {
-            double elapsed = (DateTime.UtcNow - _startTimeUtc).TotalSeconds;
+            if (_disposed) return;
+            double elapsed = _effectClock.Elapsed.TotalSeconds;
             List<ActiveController> active = GetConnectedControllers();
             for (int i = 0; i < active.Count; i++)
             {
@@ -807,6 +1339,14 @@ namespace DualSenseHub
 
         public void Dispose()
         {
+            _disposed = true;
+            try { _effectsStopEvent.Set(); } catch { }
+            if (_effectsThread != null && _effectsThread.IsAlive && Thread.CurrentThread != _effectsThread)
+            {
+                try { _effectsThread.Join(400); } catch { }
+            }
+            try { _effectsStopEvent.Dispose(); } catch { }
+
             List<ActiveController> active;
             lock (_sync)
             {
@@ -815,7 +1355,7 @@ namespace DualSenseHub
             }
             for (int i = 0; i < active.Count; i++)
             {
-                active[i].Dispose();
+                try { active[i].Dispose(); } catch { }
             }
             _vigemBus.Dispose();
             HidHideManager.UnhideAllTracked(false);

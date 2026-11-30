@@ -500,16 +500,16 @@ namespace DualSenseHub
             }
         }
 
-        public static List<DualSenseDeviceInfo> EnumerateDualSenseDevices()
+        public static List<string> EnumerateDualSensePaths()
         {
-            List<DualSenseDeviceInfo> list = new List<DualSenseDeviceInfo>();
+            List<string> paths = new List<string>();
             Guid hidGuid;
             HidD_GetHidGuid(out hidGuid);
 
             IntPtr infoSet = SetupDiGetClassDevs(ref hidGuid, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
             if (infoSet == IntPtr.Zero || infoSet == new IntPtr(-1))
             {
-                return list;
+                return paths;
             }
 
             try
@@ -542,56 +542,14 @@ namespace DualSenseHub
                         string path = Marshal.PtrToStringUni(strPtr);
                         if (string.IsNullOrEmpty(path)) continue;
 
-                        using (SafeFileHandle h = OpenHidDevice(path))
+                        if (path.IndexOf("054c", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        if (path.IndexOf("0ce6", StringComparison.OrdinalIgnoreCase) < 0 &&
+                            path.IndexOf("0df2", StringComparison.OrdinalIgnoreCase) < 0)
                         {
-                            if (h.IsInvalid) continue;
-
-                            HIDD_ATTRIBUTES attrs = new HIDD_ATTRIBUTES();
-                            attrs.Size = Marshal.SizeOf(typeof(HIDD_ATTRIBUTES));
-                            if (!HidD_GetAttributes(h, ref attrs)) continue;
-
-                            if (attrs.VendorID != SONY_VID) continue;
-                            if (attrs.ProductID != DUALSENSE_PID && attrs.ProductID != DUALSENSE_EDGE_PID) continue;
-
-                            IntPtr ppData;
-                            if (!HidD_GetPreparsedData(h, out ppData)) continue;
-                            HIDP_CAPS caps;
-                            try
-                            {
-                                HidP_GetCaps(ppData, out caps);
-                            }
-                            finally
-                            {
-                                HidD_FreePreparsedData(ppData);
-                            }
-
-                            if (caps.UsagePage != 0x01 || caps.Usage != 0x05) continue;
-
-                            StringBuilder sb = new StringBuilder(128);
-                            HidD_GetSerialNumberString(h, sb, sb.Capacity);
-                            string serial = sb.ToString();
-
-                            bool isBt = (caps.InputReportByteLength == 78) ||
-                                        (path.IndexOf("00001124-0000-1000-8000-00805f9b34fb", StringComparison.OrdinalIgnoreCase) >= 0);
-
-                            string mac = ReadHardwareMac(h, caps.FeatureReportByteLength, serial);
-                            if (string.IsNullOrEmpty(mac)) continue;
-
-                            string fw = ReadFirmwareSummary(h, caps.FeatureReportByteLength);
-
-                            DualSenseDeviceInfo info = new DualSenseDeviceInfo();
-                            info.DevicePath = path;
-                            info.MacAddress = mac;
-                            info.SerialRaw = serial;
-                            info.ProductId = attrs.ProductID;
-                            info.IsBluetooth = isBt;
-                            info.IsEdge = (attrs.ProductID == DUALSENSE_EDGE_PID);
-                            info.InputReportByteLength = caps.InputReportByteLength;
-                            info.OutputReportByteLength = caps.OutputReportByteLength;
-                            info.FeatureReportByteLength = caps.FeatureReportByteLength;
-                            info.FirmwareSummary = fw;
-                            list.Add(info);
+                            continue;
                         }
+
+                        paths.Add(path);
                     }
                     finally
                     {
@@ -604,6 +562,79 @@ namespace DualSenseHub
                 SetupDiDestroyDeviceInfoList(infoSet);
             }
 
+            return paths;
+        }
+
+        public static DualSenseDeviceInfo ProbeDualSenseDevice(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+
+            using (SafeFileHandle h = OpenHidDevice(path))
+            {
+                if (h == null || h.IsInvalid) return null;
+
+                HIDD_ATTRIBUTES attrs = new HIDD_ATTRIBUTES();
+                attrs.Size = Marshal.SizeOf(typeof(HIDD_ATTRIBUTES));
+                if (!HidD_GetAttributes(h, ref attrs)) return null;
+
+                if (attrs.VendorID != SONY_VID) return null;
+                if (attrs.ProductID != DUALSENSE_PID && attrs.ProductID != DUALSENSE_EDGE_PID) return null;
+
+                IntPtr ppData;
+                if (!HidD_GetPreparsedData(h, out ppData)) return null;
+                HIDP_CAPS caps;
+                try
+                {
+                    HidP_GetCaps(ppData, out caps);
+                }
+                finally
+                {
+                    HidD_FreePreparsedData(ppData);
+                }
+
+                if (caps.UsagePage != 0x01 || caps.Usage != 0x05) return null;
+
+                StringBuilder sb = new StringBuilder(128);
+                HidD_GetSerialNumberString(h, sb, sb.Capacity);
+                string serial = sb.ToString();
+
+                bool isBt = (caps.InputReportByteLength == 78) ||
+                            (path.IndexOf("00001124-0000-1000-8000-00805f9b34fb", StringComparison.OrdinalIgnoreCase) >= 0);
+
+                string mac = FormatMac(serial);
+                if (mac.Length != 17)
+                {
+                    mac = ReadHardwareMac(h, caps.FeatureReportByteLength, serial);
+                }
+                if (string.IsNullOrEmpty(mac)) return null;
+
+                DualSenseDeviceInfo info = new DualSenseDeviceInfo();
+                info.DevicePath = path;
+                info.MacAddress = mac;
+                info.SerialRaw = serial;
+                info.ProductId = attrs.ProductID;
+                info.IsBluetooth = isBt;
+                info.IsEdge = (attrs.ProductID == DUALSENSE_EDGE_PID);
+                info.InputReportByteLength = caps.InputReportByteLength;
+                info.OutputReportByteLength = caps.OutputReportByteLength;
+                info.FeatureReportByteLength = caps.FeatureReportByteLength;
+                info.FirmwareSummary = "";
+                return info;
+            }
+        }
+
+        public static List<DualSenseDeviceInfo> EnumerateDualSenseDevices()
+        {
+            List<DualSenseDeviceInfo> list = new List<DualSenseDeviceInfo>();
+            List<string> paths = EnumerateDualSensePaths();
+            for (int i = 0; i < paths.Count; i++)
+            {
+                DualSenseDeviceInfo info = ProbeDualSenseDevice(paths[i]);
+                if (info != null)
+                {
+                    list.Add(info);
+                }
+            }
             return list;
         }
 

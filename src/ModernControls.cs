@@ -1261,7 +1261,8 @@ namespace DualSenseHub
                          string.Equals(_lightbarMode, "Solid", StringComparison.OrdinalIgnoreCase);
 
             Color glowColor = _previewColor;
-            if (string.Equals(_lightbarMode, "Rainbow", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(_lightbarMode, "Rainbow", StringComparison.OrdinalIgnoreCase) &&
+                _previewColor.R == 0 && _previewColor.G == 0 && _previewColor.B == 0)
             {
                 glowColor = Color.FromArgb(168, 85, 247);
             }
@@ -1352,11 +1353,6 @@ namespace DualSenseHub
             {
                 Color barLeft = glowColor;
                 Color barRight = glowColor;
-                if (string.Equals(_lightbarMode, "Rainbow", StringComparison.OrdinalIgnoreCase))
-                {
-                    barLeft = Color.FromArgb(56, 189, 248);
-                    barRight = Color.FromArgb(244, 63, 94);
-                }
                 using (Pen leftLed = new Pen(barLeft, 3.2f))
                 using (Pen rightLed = new Pen(barRight, 3.2f))
                 {

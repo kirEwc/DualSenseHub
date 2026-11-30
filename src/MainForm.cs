@@ -77,12 +77,15 @@ namespace DualSenseHub
         private Icon _appIcon;
         private Image _brandLogo;
         private ContextMenuStrip _trayMenu;
+        private Font _fontListName;
+        private Font _fontListBat;
+        private Font _fontListPill;
+        private Font _fontListSub;
 
         // Timers
         private System.Windows.Forms.Timer _scanBackupTimer;
         private System.Windows.Forms.Timer _deviceDebounceTimer;
         private System.Windows.Forms.Timer _uiTelemetryTimer;
-        private System.Windows.Forms.Timer _effectsTimer;
         private System.Windows.Forms.Timer _throttleSendTimer;
         private System.Windows.Forms.Timer _rumblePulseTimer;
         private bool _pendingSendForceSetup;
@@ -162,6 +165,24 @@ namespace DualSenseHub
         private ModernSegmented _segMuteLed;
         private Label _lblSecondaryNote;
 
+        // Sincronizacion de arcoiris con LEDs de las patas (mandos compatibles)
+        private Panel _pnlRainbowSyncHost;
+        private ModernToggle _chkRainbowSync;
+        private RoundedCard _pnlRainbowSyncControls;
+        private ModernButton _btnTapMeasure;
+        private ModernButton _btnSyncNow;
+        private Label _lblSyncHint;
+        private ModernSlider _trkRainbowSpeed;
+        private Label _lblRainbowSpeedVal;
+        private ModernSlider _trkRainbowPhase;
+        private Label _lblRainbowPhaseVal;
+        private ModernToggle _chkRainbowReverse;
+        private ModernSegmented _segRainbowStyle;
+        private Label _lblRainbowPaletteCap;
+        private DoubleBufferedPanel[] _rainbowPaletteBtns = new DoubleBufferedPanel[8];
+        private bool _tapMeasureActive;
+        private Stopwatch _tapMeasureWatch;
+
         // Pestana 3: Gatillos
         private RoundedCard _cardTriggersMain;
         private RoundedCard _cardRumble;
@@ -238,9 +259,9 @@ namespace DualSenseHub
             SetupTimers();
 
             _manager.ControllersChanged += OnManagerControllersChanged;
-            _manager.ScanDevices();
             RefreshControllerList();
             SelectInitialController();
+            _manager.ScanDevicesAsync(true);
         }
 
         private void InitializeFormStyle()
@@ -297,7 +318,7 @@ namespace DualSenseHub
             List<ActiveController> active = _manager.GetConnectedControllers();
             for (int i = 0; i < active.Count; i++)
             {
-                active[i].SetRumble(0, 0);
+                _manager.StopRumbleAsync(active[i].Info.MacAddress);
             }
 
             if (_trayIcon != null) _trayIcon.Visible = false;
@@ -311,7 +332,6 @@ namespace DualSenseHub
                 if (_scanBackupTimer != null) _scanBackupTimer.Dispose();
                 if (_deviceDebounceTimer != null) _deviceDebounceTimer.Dispose();
                 if (_uiTelemetryTimer != null) _uiTelemetryTimer.Dispose();
-                if (_effectsTimer != null) _effectsTimer.Dispose();
                 if (_throttleSendTimer != null) _throttleSendTimer.Dispose();
                 if (_rumblePulseTimer != null) _rumblePulseTimer.Dispose();
                 if (_trayIcon != null) _trayIcon.Dispose();
@@ -320,6 +340,10 @@ namespace DualSenseHub
                 if (_authListener != null) _authListener.Dispose();
                 if (_appIcon != null) _appIcon.Dispose();
                 if (_brandLogo != null) _brandLogo.Dispose();
+                if (_fontListName != null) _fontListName.Dispose();
+                if (_fontListBat != null) _fontListBat.Dispose();
+                if (_fontListPill != null) _fontListPill.Dispose();
+                if (_fontListSub != null) _fontListSub.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -377,7 +401,17 @@ namespace DualSenseHub
 
             ToolStripMenuItem reapply = new ToolStripMenuItem("Reaplicar perfiles");
             reapply.ForeColor = UiTheme.TextPrimary;
-            reapply.Click += delegate { _manager.ReapplyAllProfiles(); };
+            reapply.Click += delegate
+            {
+                _manager.ReapplyAllProfilesAsync(delegate
+                {
+                    SafeUiInvoke(delegate
+                    {
+                        RefreshPlayStatusUI();
+                        RefreshControllerList();
+                    });
+                });
+            };
             _trayMenu.Items.Add(reapply);
 
             ToolStripMenuItem exitItem = new ToolStripMenuItem("Salir");
@@ -410,12 +444,12 @@ namespace DualSenseHub
             _deviceDebounceTimer.Tick += delegate
             {
                 _deviceDebounceTimer.Stop();
-                _manager.ScanDevices();
+                _manager.ScanDevicesAsync(true);
             };
 
             _scanBackupTimer = new System.Windows.Forms.Timer();
-            _scanBackupTimer.Interval = 2000;
-            _scanBackupTimer.Tick += delegate { _manager.ScanDevices(); };
+            _scanBackupTimer.Interval = 5000;
+            _scanBackupTimer.Tick += delegate { _manager.ScanDevicesAsync(false); };
             _scanBackupTimer.Start();
 
             _uiTelemetryTimer = new System.Windows.Forms.Timer();
@@ -428,11 +462,6 @@ namespace DualSenseHub
                 }
             };
             _uiTelemetryTimer.Start();
-
-            _effectsTimer = new System.Windows.Forms.Timer();
-            _effectsTimer.Interval = 60;
-            _effectsTimer.Tick += delegate { _manager.TickEffects(); };
-            _effectsTimer.Start();
 
             _throttleSendTimer = new System.Windows.Forms.Timer();
             _throttleSendTimer.Interval = 40;
@@ -447,7 +476,7 @@ namespace DualSenseHub
             _rumblePulseTimer.Tick += delegate
             {
                 _rumblePulseTimer.Stop();
-                if (!string.IsNullOrEmpty(_selectedMac)) _manager.StopRumble(_selectedMac);
+                if (!string.IsNullOrEmpty(_selectedMac)) _manager.StopRumbleAsync(_selectedMac);
                 _suppressUiEvents = true;
                 _trkMotorLeft.Value = 0;
                 _trkMotorRight.Value = 0;
@@ -628,7 +657,7 @@ namespace DualSenseHub
             btnRefresh.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
             btnRefresh.Location = new Point(240, 130);
             btnRefresh.Size = new Size(28, 28);
-            btnRefresh.Click += delegate { _manager.ScanDevices(); RefreshControllerList(); };
+            btnRefresh.Click += delegate { _manager.ScanDevicesAsync(true); };
             parent.Controls.Add(btnRefresh);
 
             _lstControllers = new ListBox();
@@ -660,12 +689,18 @@ namespace DualSenseHub
                     dlg.ShowDialog(this);
                     if (dlg.DataDirectoryChanged)
                     {
-                        _manager.ReapplyAllProfiles();
-                        RefreshControllerList();
-                        if (!string.IsNullOrEmpty(_selectedMac))
+                        _manager.ReapplyAllProfilesAsync(delegate
                         {
-                            LoadControllerIntoEditor(_selectedMac);
-                        }
+                            SafeUiInvoke(delegate
+                            {
+                                RefreshPlayStatusUI();
+                                RefreshControllerList();
+                                if (!string.IsNullOrEmpty(_selectedMac))
+                                {
+                                    LoadControllerIntoEditor(_selectedMac);
+                                }
+                            });
+                        });
                     }
                     if (dlg.RestartedElevated)
                     {
@@ -891,6 +926,46 @@ namespace DualSenseHub
                 _trkG.Width = sldW; _lblGVal.Location = new Point(74 + sldW, 34);
                 _trkB.Width = sldW; _lblBVal.Location = new Point(74 + sldW, 64);
                 _chkCalibrateLed.Width = _pnlFineRgbArea.Width;
+
+                // Panel sincronizacion arcoiris con patas
+                if (_pnlRainbowSyncHost != null)
+                {
+                    int syncW = cardW - 36;
+                    _pnlRainbowSyncHost.Width = syncW;
+                    _chkRainbowSync.Width = syncW;
+                    _pnlRainbowSyncControls.Width = syncW;
+
+                    int ctrlW = syncW - 24;
+                    int tapW = Math.Max(215, Math.Min(260, ctrlW - 320));
+                    _btnTapMeasure.Width = tapW;
+                    _btnSyncNow.Location = new Point(12 + tapW + 10, 12);
+                    _lblSyncHint.Location = new Point(12 + tapW + 10 + _btnSyncNow.Width + 10, 14);
+                    _lblSyncHint.Width = Math.Max(90, ctrlW - tapW - _btnSyncNow.Width - 20);
+
+                    int speedSldW = Math.Max(200, ctrlW - 186);
+                    _trkRainbowSpeed.Location = new Point(120, 52);
+                    _trkRainbowSpeed.Width = speedSldW;
+                    _lblRainbowSpeedVal.Location = new Point(120 + speedSldW + 6, 54);
+
+                    int phaseSldW = Math.Max(150, ctrlW - 310);
+                    _trkRainbowPhase.Location = new Point(120, 84);
+                    _trkRainbowPhase.Width = phaseSldW;
+                    _lblRainbowPhaseVal.Location = new Point(120 + phaseSldW + 6, 86);
+                    _chkRainbowReverse.Location = new Point(120 + phaseSldW + 58, 84);
+
+                    _segRainbowStyle.Width = Math.Max(240, ctrlW - 108);
+                    _lblRainbowPaletteCap.Width = ctrlW;
+                    int pGap = 6;
+                    int pW = Math.Max(56, (ctrlW - pGap * 7) / 8);
+                    for (int i = 0; i < _rainbowPaletteBtns.Length; i++)
+                    {
+                        if (_rainbowPaletteBtns[i] != null)
+                        {
+                            _rainbowPaletteBtns[i].Location = new Point(12 + i * (pW + pGap), 176);
+                            _rainbowPaletteBtns[i].Width = pW;
+                        }
+                    }
+                }
 
                 // LEDs secundarios con separador vertical limpio
                 _sepSecondaryLeds.Location = new Point(290, 62);
@@ -1160,9 +1235,14 @@ namespace DualSenseHub
                     SetSaveDirty(true);
                     if (!string.IsNullOrEmpty(_selectedMac))
                     {
-                        _manager.ApplyEmulationMode(_selectedMac, _editingProfile, false);
-                        RefreshPlayStatusUI();
-                        RefreshControllerList();
+                        _manager.ApplyEmulationModeAsync(_selectedMac, _editingProfile, false, delegate
+                        {
+                            SafeUiInvoke(delegate
+                            {
+                                RefreshPlayStatusUI();
+                                RefreshControllerList();
+                            });
+                        });
                     }
                 };
                 _modeCards[idx] = card;
@@ -1187,8 +1267,10 @@ namespace DualSenseHub
                 SetSaveDirty(true);
                 if (!string.IsNullOrEmpty(_selectedMac))
                 {
-                    _manager.ApplyEmulationMode(_selectedMac, _editingProfile, false);
-                    RefreshPlayStatusUI();
+                    _manager.ApplyEmulationModeAsync(_selectedMac, _editingProfile, false, delegate
+                    {
+                        SafeUiInvoke(RefreshPlayStatusUI);
+                    });
                 }
             };
             _cardGuard.Controls.Add(_chkAutoHidHide);
@@ -1223,8 +1305,10 @@ namespace DualSenseHub
             _btnActivateHidHide.Click += delegate
             {
                 if (_editingProfile == null || string.IsNullOrEmpty(_selectedMac)) return;
-                _manager.ApplyEmulationMode(_selectedMac, _editingProfile, true);
-                RefreshPlayStatusUI();
+                _manager.ApplyEmulationModeAsync(_selectedMac, _editingProfile, true, delegate
+                {
+                    SafeUiInvoke(RefreshPlayStatusUI);
+                });
             };
             _cardGuard.Controls.Add(_btnActivateHidHide);
         }
@@ -1408,6 +1492,8 @@ namespace DualSenseHub
             _chkCalibrateLed.CheckedChanged += OnAnyProfileInputChanged;
             _pnlFineRgbArea.Controls.Add(_chkCalibrateLed);
 
+            BuildRainbowSyncArea();
+
             // Tarjeta 2: LEDs secundarios
             _cardLightSecondary = new RoundedCard();
             _cardLightSecondary.CardTitle = "LEDs secundarios";
@@ -1540,11 +1626,338 @@ namespace DualSenseHub
             host.Controls.Add(valLbl);
         }
 
+        private void BuildRainbowSyncArea()
+        {
+            _pnlRainbowSyncHost = new Panel();
+            _pnlRainbowSyncHost.Location = new Point(18, 304);
+            _pnlRainbowSyncHost.Size = new Size(648, 32);
+            _pnlRainbowSyncHost.BackColor = UiTheme.BgSurface;
+            _pnlRainbowSyncHost.Visible = false;
+            _cardLightMain.Controls.Add(_pnlRainbowSyncHost);
+
+            _chkRainbowSync = new ModernToggle();
+            _chkRainbowSync.Text = "Sincronizar arcoíris con LEDs de las patas (mandos compatibles)";
+            _chkRainbowSync.Location = new Point(0, 2);
+            _chkRainbowSync.Size = new Size(648, 28);
+            _chkRainbowSync.CheckedChanged += delegate
+            {
+                if (!_suppressUiEvents)
+                {
+                    if (_chkRainbowSync.Checked && !string.IsNullOrEmpty(_selectedMac))
+                    {
+                        _manager.ResetRainbowSyncOriginAsync(_selectedMac);
+                    }
+                    OnAnyProfileInputChanged(_chkRainbowSync, EventArgs.Empty);
+                }
+                UpdateLightsDisclosureLayout();
+                UpdateResponsiveLayout();
+            };
+            _pnlRainbowSyncHost.Controls.Add(_chkRainbowSync);
+
+            _pnlRainbowSyncControls = new RoundedCard();
+            _pnlRainbowSyncControls.SurfaceColor = UiTheme.BgControl;
+            _pnlRainbowSyncControls.CornerRadius = 10;
+            _pnlRainbowSyncControls.Location = new Point(0, 36);
+            _pnlRainbowSyncControls.Size = new Size(648, 224);
+            _pnlRainbowSyncControls.Visible = false;
+            _pnlRainbowSyncHost.Controls.Add(_pnlRainbowSyncControls);
+
+            _btnTapMeasure = new ModernButton();
+            _btnTapMeasure.Text = "1. Marcar inicio (Rojo)";
+            _btnTapMeasure.Variant = ModernButtonVariant.Primary;
+            _btnTapMeasure.Location = new Point(12, 12);
+            _btnTapMeasure.Size = new Size(236, 32);
+            _btnTapMeasure.Click += OnTapMeasureClick;
+            _pnlRainbowSyncControls.Controls.Add(_btnTapMeasure);
+
+            _btnSyncNow = new ModernButton();
+            _btnSyncNow.Text = "Sincronizar ahora";
+            _btnSyncNow.Variant = ModernButtonVariant.Secondary;
+            _btnSyncNow.Location = new Point(258, 12);
+            _btnSyncNow.Size = new Size(146, 32);
+            _btnSyncNow.Click += delegate
+            {
+                CancelTapMeasure();
+                if (!string.IsNullOrEmpty(_selectedMac))
+                {
+                    _manager.ResetRainbowSyncOriginAsync(_selectedMac);
+                }
+                _lblSyncHint.ForeColor = UiTheme.AccentGreen;
+                _lblSyncHint.Text = "✓ Fase reiniciada en vivo";
+            };
+            _pnlRainbowSyncControls.Controls.Add(_btnSyncNow);
+
+            _lblSyncHint = new Label();
+            _lblSyncHint.Text = "Mide 1 vuelta completa en 2 clics";
+            _lblSyncHint.ForeColor = UiTheme.TextSecondary;
+            _lblSyncHint.Font = new Font("Segoe UI", 8.2f);
+            _lblSyncHint.TextAlign = ContentAlignment.MiddleLeft;
+            _lblSyncHint.Location = new Point(414, 14);
+            _lblSyncHint.Size = new Size(220, 28);
+            _pnlRainbowSyncControls.Controls.Add(_lblSyncHint);
+
+            Label lblSpeed = new Label();
+            lblSpeed.Text = "Duración vuelta:";
+            lblSpeed.ForeColor = UiTheme.TextSecondary;
+            lblSpeed.Location = new Point(12, 54);
+            lblSpeed.Size = new Size(106, 20);
+            _pnlRainbowSyncControls.Controls.Add(lblSpeed);
+
+            _trkRainbowSpeed = new ModernSlider();
+            _trkRainbowSpeed.Minimum = 10;
+            _trkRainbowSpeed.Maximum = 300;
+            _trkRainbowSpeed.Value = 65;
+            _trkRainbowSpeed.AccentColor = UiTheme.AccentBlue;
+            _trkRainbowSpeed.Location = new Point(120, 52);
+            _trkRainbowSpeed.Size = new Size(456, 24);
+            _trkRainbowSpeed.ValueChanged += OnAnyProfileInputChanged;
+            _pnlRainbowSyncControls.Controls.Add(_trkRainbowSpeed);
+
+            _lblRainbowSpeedVal = new Label();
+            _lblRainbowSpeedVal.Text = "6.5 s";
+            _lblRainbowSpeedVal.ForeColor = UiTheme.TextPrimary;
+            _lblRainbowSpeedVal.Font = new Font("Consolas", 9f, FontStyle.Bold);
+            _lblRainbowSpeedVal.TextAlign = ContentAlignment.MiddleRight;
+            _lblRainbowSpeedVal.Location = new Point(582, 54);
+            _lblRainbowSpeedVal.Size = new Size(52, 20);
+            _pnlRainbowSyncControls.Controls.Add(_lblRainbowSpeedVal);
+
+            Label lblPhase = new Label();
+            lblPhase.Text = "Ajuste de fase:";
+            lblPhase.ForeColor = UiTheme.TextSecondary;
+            lblPhase.Location = new Point(12, 86);
+            lblPhase.Size = new Size(106, 20);
+            _pnlRainbowSyncControls.Controls.Add(lblPhase);
+
+            _trkRainbowPhase = new ModernSlider();
+            _trkRainbowPhase.Minimum = 0;
+            _trkRainbowPhase.Maximum = 359;
+            _trkRainbowPhase.Value = 0;
+            _trkRainbowPhase.AccentColor = UiTheme.AccentCyan;
+            _trkRainbowPhase.Location = new Point(120, 84);
+            _trkRainbowPhase.Size = new Size(320, 24);
+            _trkRainbowPhase.ValueChanged += OnAnyProfileInputChanged;
+            _pnlRainbowSyncControls.Controls.Add(_trkRainbowPhase);
+
+            _lblRainbowPhaseVal = new Label();
+            _lblRainbowPhaseVal.Text = "0°";
+            _lblRainbowPhaseVal.ForeColor = UiTheme.TextPrimary;
+            _lblRainbowPhaseVal.Font = new Font("Consolas", 9f, FontStyle.Bold);
+            _lblRainbowPhaseVal.TextAlign = ContentAlignment.MiddleRight;
+            _lblRainbowPhaseVal.Location = new Point(446, 86);
+            _lblRainbowPhaseVal.Size = new Size(44, 20);
+            _pnlRainbowSyncControls.Controls.Add(_lblRainbowPhaseVal);
+
+            _chkRainbowReverse = new ModernToggle();
+            _chkRainbowReverse.Text = "Invertir orden";
+            _chkRainbowReverse.Location = new Point(500, 84);
+            _chkRainbowReverse.Size = new Size(138, 24);
+            _chkRainbowReverse.CheckedChanged += OnAnyProfileInputChanged;
+            _pnlRainbowSyncControls.Controls.Add(_chkRainbowReverse);
+
+            Label lblStyle = new Label();
+            lblStyle.Text = "Transición:";
+            lblStyle.ForeColor = UiTheme.TextSecondary;
+            lblStyle.Location = new Point(12, 120);
+            lblStyle.Size = new Size(106, 20);
+            _pnlRainbowSyncControls.Controls.Add(lblStyle);
+
+            _segRainbowStyle = new ModernSegmented();
+            _segRainbowStyle.Items = new string[] { "Continuo", "Fundido colores", "Por pasos" };
+            _segRainbowStyle.AccentActive = false;
+            _segRainbowStyle.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            _segRainbowStyle.Location = new Point(120, 114);
+            _segRainbowStyle.Size = new Size(514, 30);
+            _segRainbowStyle.SelectedIndexChanged += OnAnyProfileInputChanged;
+            _pnlRainbowSyncControls.Controls.Add(_segRainbowStyle);
+
+            _lblRainbowPaletteCap = new Label();
+            _lblRainbowPaletteCap.Text = "Colores permitidos (activos en orden del ciclo — pulsa para activar o quitar):";
+            _lblRainbowPaletteCap.ForeColor = UiTheme.TextSecondary;
+            _lblRainbowPaletteCap.Font = new Font("Segoe UI", 8.2f);
+            _lblRainbowPaletteCap.Location = new Point(12, 152);
+            _lblRainbowPaletteCap.Size = new Size(620, 18);
+            _pnlRainbowSyncControls.Controls.Add(_lblRainbowPaletteCap);
+
+            for (int i = 0; i < RainbowEngine.PaletteColors.Length; i++)
+            {
+                int idx = i;
+                Color c = RainbowEngine.PaletteColors[i];
+                string cname = RainbowEngine.PaletteNames[i];
+                DoubleBufferedPanel pbtn = new DoubleBufferedPanel();
+                pbtn.Location = new Point(12 + i * 76, 176);
+                pbtn.Size = new Size(70, 32);
+                pbtn.Cursor = Cursors.Hand;
+                pbtn.BackColor = UiTheme.BgControl;
+                pbtn.Paint += delegate(object sender, PaintEventArgs e)
+                {
+                    bool enabled = _editingProfile != null && ((_editingProfile.RainbowColorsMask & (1 << idx)) != 0);
+                    Graphics g = e.Graphics;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                    g.Clear(UiTheme.BgControl);
+
+                    RectangleF rect = new RectangleF(1f, 1f, pbtn.Width - 2.5f, pbtn.Height - 2.5f);
+                    Color bg = enabled ? UiTheme.BgSurfaceElevated : UiTheme.BgInput;
+                    Color border = enabled ? c : UiTheme.BorderHairline;
+                    using (SolidBrush brBg = new SolidBrush(bg))
+                    using (Pen pen = new Pen(border, enabled ? 1.4f : 1f))
+                    {
+                        UiGfx.FillRoundedRect(g, brBg, rect, 7f);
+                        UiGfx.DrawRoundedRect(g, pen, rect, 7f);
+                    }
+
+                    RectangleF dotRect = new RectangleF(7f, 9f, 13f, 13f);
+                    Color dotCol = enabled ? c : Color.FromArgb(80, c);
+                    using (SolidBrush dotBr = new SolidBrush(dotCol))
+                    {
+                        UiGfx.FillRoundedRect(g, dotBr, dotRect, 4f);
+                    }
+                    if (!enabled)
+                    {
+                        using (Pen slash = new Pen(UiTheme.TextMuted, 1.3f))
+                        {
+                            g.DrawLine(slash, 6f, 22f, 20f, 8f);
+                        }
+                    }
+
+                    using (Font f = new Font("Segoe UI", 7.8f, enabled ? FontStyle.Bold : FontStyle.Regular))
+                    using (SolidBrush bTxt = new SolidBrush(enabled ? UiTheme.TextPrimary : UiTheme.TextMuted))
+                    using (StringFormat sf = new StringFormat())
+                    {
+                        sf.LineAlignment = StringAlignment.Center;
+                        g.DrawString(cname, f, bTxt, new RectangleF(23f, 0f, pbtn.Width - 25f, pbtn.Height), sf);
+                    }
+                };
+                pbtn.Click += delegate
+                {
+                    if (_editingProfile == null) return;
+                    byte bit = (byte)(1 << idx);
+                    byte nextMask = (byte)(_editingProfile.RainbowColorsMask ^ bit);
+                    if (nextMask == 0)
+                    {
+                        _lblSyncHint.ForeColor = UiTheme.AccentAmber;
+                        _lblSyncHint.Text = "Deja al menos 1 color activo";
+                        return;
+                    }
+                    _editingProfile.RainbowColorsMask = nextMask;
+                    if (_segRainbowStyle.SelectedIndex == 0)
+                    {
+                        _suppressUiEvents = true;
+                        _segRainbowStyle.SelectedIndex = 1;
+                        _suppressUiEvents = false;
+                        _editingProfile.RainbowStyle = "PaletteFade";
+                    }
+                    UpdateRainbowPaletteVisuals();
+                    MarkUnsavedAndSend(false);
+                };
+                _rainbowPaletteBtns[i] = pbtn;
+                _pnlRainbowSyncControls.Controls.Add(pbtn);
+            }
+        }
+
+        private void OnTapMeasureClick(object sender, EventArgs e)
+        {
+            if (_editingProfile == null) return;
+            string firstColor = RainbowEngine.GetFirstEnabledColorName(_editingProfile.RainbowColorsMask);
+
+            if (!_tapMeasureActive)
+            {
+                _tapMeasureActive = true;
+                _tapMeasureWatch = Stopwatch.StartNew();
+                if (!string.IsNullOrEmpty(_selectedMac))
+                {
+                    _manager.ResetRainbowSyncOriginAsync(_selectedMac);
+                }
+                _btnTapMeasure.CustomFillColor = UiTheme.AccentAmber;
+                _btnTapMeasure.CustomTextColor = Color.FromArgb(16, 18, 22);
+                _btnTapMeasure.Text = string.Format("2. Pulsa al volver a {0} (0.0s)", firstColor);
+                _lblSyncHint.ForeColor = UiTheme.AccentCyan;
+                _lblSyncHint.Text = "Esperando 2do clic al completar 1 vuelta...";
+            }
+            else
+            {
+                double secs = _tapMeasureWatch != null ? _tapMeasureWatch.Elapsed.TotalSeconds : 6.5;
+                CancelTapMeasure();
+                if (secs < 1.0) secs = 1.0;
+                if (secs > 30.0) secs = 30.0;
+
+                _suppressUiEvents = true;
+                _trkRainbowSpeed.Value = Math.Max(10, Math.Min(300, (int)Math.Round(secs * 10.0)));
+                _trkRainbowPhase.Value = 0;
+                _suppressUiEvents = false;
+
+                ReadUiIntoEditingProfile();
+                UpdateRainbowSyncLabels();
+                if (!string.IsNullOrEmpty(_selectedMac))
+                {
+                    _manager.ResetRainbowSyncOriginAsync(_selectedMac);
+                }
+                MarkUnsavedAndSend(false);
+
+                _lblSyncHint.ForeColor = UiTheme.AccentGreen;
+                _lblSyncHint.Text = string.Format("✓ Sincronizado: {0:0.0}s por vuelta", _editingProfile.RainbowCycleSeconds);
+            }
+        }
+
+        private void CancelTapMeasure()
+        {
+            _tapMeasureActive = false;
+            if (_btnTapMeasure != null)
+            {
+                _btnTapMeasure.Variant = ModernButtonVariant.Primary;
+                _btnTapMeasure.CustomFillColor = Color.Empty;
+                _btnTapMeasure.CustomTextColor = Color.Empty;
+                string firstColor = _editingProfile != null
+                    ? RainbowEngine.GetFirstEnabledColorName(_editingProfile.RainbowColorsMask)
+                    : "Rojo";
+                _btnTapMeasure.Text = string.Format("1. Marcar inicio ({0})", firstColor);
+            }
+        }
+
+        private void UpdateRainbowSyncLabels()
+        {
+            if (_trkRainbowSpeed == null) return;
+            double secs = _trkRainbowSpeed.Value / 10.0;
+            _lblRainbowSpeedVal.Text = string.Format("{0:0.0} s", secs);
+            _lblRainbowPhaseVal.Text = _trkRainbowPhase.Value + "°";
+            UpdateRainbowPaletteVisuals();
+        }
+
+        private void UpdateRainbowPaletteVisuals()
+        {
+            if (!_tapMeasureActive && _btnTapMeasure != null)
+            {
+                string firstColor = _editingProfile != null
+                    ? RainbowEngine.GetFirstEnabledColorName(_editingProfile.RainbowColorsMask)
+                    : "Rojo";
+                _btnTapMeasure.Text = string.Format("1. Marcar inicio ({0})", firstColor);
+            }
+            for (int i = 0; i < _rainbowPaletteBtns.Length; i++)
+            {
+                if (_rainbowPaletteBtns[i] != null) _rainbowPaletteBtns[i].Invalidate();
+            }
+        }
+
         private void UpdateLightsDisclosureLayout()
         {
+            bool isRainbow = (_segLightbarMode != null && _segLightbarMode.SelectedIndex == 2);
+            bool showSyncControls = isRainbow && _chkRainbowSync != null && _chkRainbowSync.Checked;
+
             _pnlFineRgbArea.Visible = _isFineRgbExpanded;
             _btnToggleFineRgb.Text = _isFineRgbExpanded ? "▾ Ocultar ajuste fino RGB" : "▸ Ajuste fino RGB y calibración";
-            _cardLightMain.Height = _isFineRgbExpanded ? 444 : 308;
+
+            int yAfterBase = _isFineRgbExpanded ? (_pnlFineRgbArea.Bottom + 6) : 304;
+            if (_pnlRainbowSyncHost != null)
+            {
+                _pnlRainbowSyncHost.Visible = isRainbow;
+                _pnlRainbowSyncHost.Top = yAfterBase;
+                _pnlRainbowSyncControls.Visible = showSyncControls;
+                _pnlRainbowSyncHost.Height = showSyncControls ? 264 : 32;
+            }
+
+            int cardH = yAfterBase + (isRainbow ? (_pnlRainbowSyncHost.Height + 10) : 4);
+            _cardLightMain.Height = Math.Max(308, cardH);
             _cardLightSecondary.Location = new Point(0, _cardLightMain.Bottom + 12);
             if (_panelLights != null) _panelLights.UpdateScrollBounds();
         }
@@ -1690,7 +2103,7 @@ namespace DualSenseHub
                 _lblMotorLeftVal.Text = "0";
                 _lblMotorRightVal.Text = "0";
                 _suppressUiEvents = false;
-                if (!string.IsNullOrEmpty(_selectedMac)) _manager.StopRumble(_selectedMac);
+                if (!string.IsNullOrEmpty(_selectedMac)) _manager.StopRumbleAsync(_selectedMac);
             };
             _cardRumble.Controls.Add(btnStop);
 
@@ -1957,8 +2370,7 @@ namespace DualSenseHub
                             {
                                 _lblDiscoverStatus.ForeColor = UiTheme.AccentGreen;
                                 _lblDiscoverStatus.Text = string.Format("✓ Emparejamiento automático aceptado para {0}. Conectando...", mac);
-                                _manager.ScanDevices();
-                                RefreshControllerList();
+                                _manager.ScanDevicesAsync(true);
                                 RunDiscoverScanAsync(false, 1, "Mando emparejado: actualizando lista...");
                             }));
                         }
@@ -2118,8 +2530,7 @@ namespace DualSenseHub
                         {
                             _lblDiscoverStatus.ForeColor = UiTheme.AccentGreen;
                             _lblDiscoverStatus.Text = msg;
-                            _manager.ScanDevices();
-                            RefreshControllerList();
+                            _manager.ScanDevicesAsync(true);
                             RunDiscoverScanAsync(false, 1, msg);
                         }
                         else
@@ -2158,8 +2569,7 @@ namespace DualSenseHub
                         _discoverBusy = false;
                         _lblDiscoverStatus.ForeColor = ok ? UiTheme.AccentGreen : UiTheme.AccentRed;
                         _lblDiscoverStatus.Text = msg;
-                        _manager.ScanDevices();
-                        RefreshControllerList();
+                        _manager.ScanDevicesAsync(true);
                         if (ok)
                         {
                             RunDiscoverScanAsync(false, 1, msg);
@@ -2442,6 +2852,16 @@ namespace DualSenseHub
 
             _segLedBrightness.SelectedIndex = Math.Min(2, Math.Max(0, (int)_editingProfile.PlayerLedBrightness));
             _segMuteLed.SelectedIndex = Math.Min(2, Math.Max(0, (int)_editingProfile.MuteLedMode));
+
+            _chkRainbowSync.Checked = _editingProfile.RainbowSyncEnabled;
+            _trkRainbowSpeed.Value = Math.Max(10, Math.Min(300, (int)Math.Round(_editingProfile.RainbowCycleSeconds * 10.0)));
+            _trkRainbowPhase.Value = Math.Max(0, Math.Min(359, _editingProfile.RainbowPhaseOffsetDeg));
+            _chkRainbowReverse.Checked = _editingProfile.RainbowReverse;
+            if (string.Equals(_editingProfile.RainbowStyle, "PaletteFade", StringComparison.OrdinalIgnoreCase)) _segRainbowStyle.SelectedIndex = 1;
+            else if (string.Equals(_editingProfile.RainbowStyle, "PaletteStep", StringComparison.OrdinalIgnoreCase)) _segRainbowStyle.SelectedIndex = 2;
+            else _segRainbowStyle.SelectedIndex = 0;
+            CancelTapMeasure();
+            UpdateRainbowSyncLabels();
             UpdateHeroLightPreview();
 
             _chkLinkTriggers.Checked = _editingProfile.LinkTriggers;
@@ -2449,6 +2869,8 @@ namespace DualSenseHub
             LoadTriggerIntoControls(false, _editingProfile.LeftTrigger);
             _suppressUiEvents = false;
 
+            UpdateLightsDisclosureLayout();
+            UpdateResponsiveLayout();
             UpdateTriggersLayout();
             UpdateTriggerParamLabels(true);
             UpdateTriggerParamLabels(false);
@@ -2600,8 +3022,15 @@ namespace DualSenseHub
             bool isRgbSlider = (sender == _trkR || sender == _trkG || sender == _trkB);
             ReadUiIntoEditingProfile();
             UpdateRgbLabels(isRgbSlider);
+            UpdateRainbowSyncLabels();
             UpdateTriggerParamLabels(true);
             UpdateTriggerParamLabels(false);
+
+            if (sender == _segLightbarMode)
+            {
+                UpdateLightsDisclosureLayout();
+                UpdateResponsiveLayout();
+            }
 
             bool forceSetup = (sender == _segLightbarMode || sender == _segLedBrightness || sender == _chkCalibrateLed);
             MarkUnsavedAndSend(forceSetup);
@@ -2623,6 +3052,18 @@ namespace DualSenseHub
             _editingProfile.DisableLedCalibration = !_chkCalibrateLed.Checked;
             _editingProfile.PlayerLedBrightness = (byte)Math.Max(0, _segLedBrightness.SelectedIndex);
             _editingProfile.MuteLedMode = (byte)Math.Max(0, _segMuteLed.SelectedIndex);
+
+            if (_chkRainbowSync != null)
+            {
+                _editingProfile.RainbowSyncEnabled = _chkRainbowSync.Checked;
+                _editingProfile.RainbowCycleSeconds = _trkRainbowSpeed.Value / 10.0;
+                _editingProfile.RainbowPhaseOffsetDeg = _trkRainbowPhase.Value;
+                _editingProfile.RainbowReverse = _chkRainbowReverse.Checked;
+                int sIdx = _segRainbowStyle.SelectedIndex;
+                if (sIdx == 1) _editingProfile.RainbowStyle = "PaletteFade";
+                else if (sIdx == 2) _editingProfile.RainbowStyle = "PaletteStep";
+                else _editingProfile.RainbowStyle = "Smooth";
+            }
 
             _editingProfile.LinkTriggers = _chkLinkTriggers.Checked;
             _editingProfile.RightTrigger = ReadTriggerFromControls(true);
@@ -2680,10 +3121,41 @@ namespace DualSenseHub
             _throttleSendTimer.Start();
         }
 
+        private void SafeUiInvoke(Action action)
+        {
+            if (action == null || IsDisposed) return;
+            try
+            {
+                if (IsHandleCreated)
+                {
+                    BeginInvoke(action);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void SetLabelText(Label lbl, string text)
+        {
+            if (lbl != null && !string.Equals(lbl.Text, text, StringComparison.Ordinal))
+            {
+                lbl.Text = text;
+            }
+        }
+
+        private static void SetLabelColor(Label lbl, Color color)
+        {
+            if (lbl != null && lbl.ForeColor != color)
+            {
+                lbl.ForeColor = color;
+            }
+        }
+
         private void SendEditingProfileNow(bool forceSetup)
         {
             if (_editingProfile == null || string.IsNullOrEmpty(_selectedMac)) return;
-            _manager.ApplyProfile(_selectedMac, _editingProfile, forceSetup);
+            _manager.ApplyProfileAsync(_selectedMac, _editingProfile, forceSetup);
         }
 
         private void OnSaveProfileClick(object sender, EventArgs e)
@@ -2700,8 +3172,15 @@ namespace DualSenseHub
             }
             _editingProfile.LastSeenUtc = DateTime.UtcNow.ToString("o");
             _store.UpsertProfile(_editingProfile);
-            _manager.ApplyProfile(_selectedMac, _editingProfile, true);
-            _manager.ApplyEmulationMode(_selectedMac, _editingProfile, false);
+            _manager.ApplyProfileAsync(_selectedMac, _editingProfile, true);
+            _manager.ApplyEmulationModeAsync(_selectedMac, _editingProfile, false, delegate
+            {
+                SafeUiInvoke(delegate
+                {
+                    RefreshPlayStatusUI();
+                    RefreshControllerList();
+                });
+            });
 
             SetSaveDirty(false);
             RefreshPlayStatusUI();
@@ -2721,8 +3200,15 @@ namespace DualSenseHub
                 _store.DeleteProfile(_selectedMac);
                 ControllerProfile def = ControllerProfile.CreateDefaultForMac(_selectedMac);
                 _store.UpsertProfile(def);
-                _manager.ApplyProfile(_selectedMac, def, true);
-                _manager.ApplyEmulationMode(_selectedMac, def, false);
+                _manager.ApplyProfileAsync(_selectedMac, def, true);
+                _manager.ApplyEmulationModeAsync(_selectedMac, def, false, delegate
+                {
+                    SafeUiInvoke(delegate
+                    {
+                        RefreshPlayStatusUI();
+                        RefreshControllerList();
+                    });
+                });
                 RefreshControllerList();
                 LoadControllerIntoEditor(_selectedMac);
             }
@@ -2744,10 +3230,16 @@ namespace DualSenseHub
                 return;
             }
 
-            if (!_manager.DisconnectBluetooth(_selectedMac))
+            _manager.DisconnectBluetoothAsync(_selectedMac, delegate(bool ok)
             {
-                MessageBox.Show("Windows no permitió desconectar el enlace Bluetooth automáticamente. Puedes mantener pulsado el botón PS durante 10 segundos para apagarlo.", AppVersion.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+                if (!ok)
+                {
+                    SafeUiInvoke(delegate
+                    {
+                        MessageBox.Show("Windows no permitió desconectar el enlace Bluetooth automáticamente. Puedes mantener pulsado el botón PS durante 10 segundos para apagarlo.", AppVersion.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    });
+                }
+            });
         }
 
         private void OnRumbleSliderChanged(object sender, EventArgs e)
@@ -2758,7 +3250,7 @@ namespace DualSenseHub
             _lblMotorRightVal.Text = _trkMotorRight.Value.ToString();
             if (!string.IsNullOrEmpty(_selectedMac))
             {
-                _manager.SetRumble(_selectedMac, (byte)_trkMotorLeft.Value, (byte)_trkMotorRight.Value);
+                _manager.SetRumbleAsync(_selectedMac, (byte)_trkMotorLeft.Value, (byte)_trkMotorRight.Value);
             }
         }
 
@@ -2772,7 +3264,7 @@ namespace DualSenseHub
             _lblMotorRightVal.Text = right.ToString();
             _suppressUiEvents = false;
 
-            _manager.SetRumble(_selectedMac, left, right);
+            _manager.SetRumbleAsync(_selectedMac, left, right);
             _rumblePulseTimer.Stop();
             _rumblePulseTimer.Interval = durationMs;
             _rumblePulseTimer.Start();
@@ -2789,25 +3281,25 @@ namespace DualSenseHub
         {
             if (string.IsNullOrEmpty(_selectedMac))
             {
-                _lblStatusBanner.Text = "Conecta un mando o abre 'Buscar mandos' en el panel izquierdo";
-                _lblStatusBanner.ForeColor = UiTheme.TextSecondary;
+                SetLabelText(_lblStatusBanner, "Conecta un mando o abre 'Buscar mandos' en el panel izquierdo");
+                SetLabelColor(_lblStatusBanner, UiTheme.TextSecondary);
                 return;
             }
 
             ActiveController ac = _manager.GetActive(_selectedMac);
             if (ac == null)
             {
-                _lblStatusBanner.Text = string.Format("● Sin conexión  ·  MAC {0}  ·  El perfil se aplicará automáticamente al conectar", _selectedMac);
-                _lblStatusBanner.ForeColor = UiTheme.TextSecondary;
+                SetLabelText(_lblStatusBanner, string.Format("● Sin conexión  ·  MAC {0}  ·  El perfil se aplicará automáticamente al conectar", _selectedMac));
+                SetLabelColor(_lblStatusBanner, UiTheme.TextSecondary);
             }
             else
             {
                 DualSenseTelemetry t = ac.GetTelemetrySnapshot();
                 string link = ac.Info.IsBluetooth ? "Bluetooth" : "USB";
                 string bat = t.BatteryPercent >= 0 ? (t.BatteryPercent + "%") : "--%";
-                _lblStatusBanner.Text = string.Format("● Conectado vía {0}  ·  Batería {1}  ·  Modo {2}  ·  {3}",
-                    link, bat, FormatModeShort(ac.ActiveEmulationMode), ac.Info.MacAddress);
-                _lblStatusBanner.ForeColor = UiTheme.AccentGreen;
+                SetLabelText(_lblStatusBanner, string.Format("● Conectado vía {0}  ·  Batería {1}  ·  Modo {2}  ·  {3}",
+                    link, bat, FormatModeShort(ac.ActiveEmulationMode), ac.Info.MacAddress));
+                SetLabelColor(_lblStatusBanner, UiTheme.AccentGreen);
             }
         }
 
@@ -2816,40 +3308,9 @@ namespace DualSenseHub
             UpdateHeaderBanner();
 
             ActiveController ac = _manager.GetActive(_selectedMac);
-            if (ac == null)
-            {
-                _lblBatteryText.Text = "Mando desconectado";
-                _lblFirmwareText.Text = "Firmware: --";
-                _lblAudioStatus.Text = "Jack 3.5mm / Mic: --";
-                _lblButtonsLive.Text = "Botones: --";
-                _lblImuLive.Text = "IMU: sin datos";
-            }
-            else
+            if (ac != null)
             {
                 DualSenseTelemetry t = ac.GetTelemetrySnapshot();
-                string chargeTxt = "Descargando";
-                if (t.ChargingState == 1) chargeTxt = "Cargando";
-                else if (t.ChargingState == 2) chargeTxt = "Carga completa";
-                else if (t.ChargingState < 0) chargeTxt = "Esperando reporte";
-
-                _lblBatteryText.Text = t.BatteryPercent >= 0
-                    ? string.Format("Batería: {0}% ({1})", t.BatteryPercent, chargeTxt)
-                    : "Batería: esperando reporte extendido...";
-
-                _lblFirmwareText.Text = !string.IsNullOrEmpty(ac.Info.FirmwareSummary)
-                    ? ac.Info.FirmwareSummary
-                    : "Firmware: disponible por USB/BT";
-
-                _lblAudioStatus.Text = string.Format("Jack 3.5mm: {0}  ·  Mic: {1}",
-                    t.HeadphonesConnected ? "Sí" : "No",
-                    t.MicConnected ? "Sí" : "No");
-
-                _lblButtonsLive.Text = "Botones: " + t.GetActiveButtonsSummary();
-                _lblImuLive.Text = string.Format("IMU ({0})  ·  Gyro: ({1}, {2}, {3})  ·  Accel: ({4}, {5}, {6})",
-                    t.ReportId > 0 ? ("0x" + t.ReportId.ToString("X2")) : "--",
-                    t.GyroX, t.GyroY, t.GyroZ,
-                    t.AccelX, t.AccelY, t.AccelZ);
-
                 for (int i = 0; i < _lstControllers.Items.Count; i++)
                 {
                     ControllerListItem item = _lstControllers.Items[i] as ControllerListItem;
@@ -2867,8 +3328,66 @@ namespace DualSenseHub
                 }
             }
 
+            if (_viewController.Visible && _panelLights.Visible && _editingProfile != null &&
+                string.Equals(_editingProfile.LightbarMode, "Rainbow", StringComparison.OrdinalIgnoreCase))
+            {
+                double origin = ac != null ? ac.GetRainbowSyncOrigin() : 0.0;
+                byte rr, rg, rb;
+                RainbowEngine.ComputeColor(_editingProfile, _manager.EffectClockSeconds, origin, out rr, out rg, out rb);
+                Color nextCol = Color.FromArgb(rr, rg, rb);
+                if (_heroLightPreview.PreviewColor != nextCol)
+                {
+                    _heroLightPreview.PreviewColor = nextCol;
+                }
+
+                if (_tapMeasureActive && _tapMeasureWatch != null)
+                {
+                    string firstColor = RainbowEngine.GetFirstEnabledColorName(_editingProfile.RainbowColorsMask);
+                    string nextTxt = string.Format("2. Pulsa al volver a {0} ({1:0.0}s)", firstColor, _tapMeasureWatch.Elapsed.TotalSeconds);
+                    if (!string.Equals(_btnTapMeasure.Text, nextTxt, StringComparison.Ordinal))
+                    {
+                        _btnTapMeasure.Text = nextTxt;
+                    }
+                }
+            }
+
             if (_viewController.Visible && _panelMonitor.Visible)
             {
+                if (ac == null)
+                {
+                    SetLabelText(_lblBatteryText, "Mando desconectado");
+                    SetLabelText(_lblFirmwareText, "Firmware: --");
+                    SetLabelText(_lblAudioStatus, "Jack 3.5mm / Mic: --");
+                    SetLabelText(_lblButtonsLive, "Botones: --");
+                    SetLabelText(_lblImuLive, "IMU: sin datos");
+                }
+                else
+                {
+                    DualSenseTelemetry t = ac.GetTelemetrySnapshot();
+                    string chargeTxt = "Descargando";
+                    if (t.ChargingState == 1) chargeTxt = "Cargando";
+                    else if (t.ChargingState == 2) chargeTxt = "Carga completa";
+                    else if (t.ChargingState < 0) chargeTxt = "Esperando reporte";
+
+                    SetLabelText(_lblBatteryText, t.BatteryPercent >= 0
+                        ? string.Format("Batería: {0}% ({1})", t.BatteryPercent, chargeTxt)
+                        : "Batería: esperando reporte extendido...");
+
+                    SetLabelText(_lblFirmwareText, !string.IsNullOrEmpty(ac.Info.FirmwareSummary)
+                        ? ac.Info.FirmwareSummary
+                        : "Firmware: disponible por USB/BT");
+
+                    SetLabelText(_lblAudioStatus, string.Format("Jack 3.5mm: {0}  ·  Mic: {1}",
+                        t.HeadphonesConnected ? "Sí" : "No",
+                        t.MicConnected ? "Sí" : "No"));
+
+                    SetLabelText(_lblButtonsLive, "Botones: " + t.GetActiveButtonsSummary());
+                    SetLabelText(_lblImuLive, string.Format("IMU ({0})  ·  Gyro: ({1}, {2}, {3})  ·  Accel: ({4}, {5}, {6})",
+                        t.ReportId > 0 ? ("0x" + t.ReportId.ToString("X2")) : "--",
+                        t.GyroX, t.GyroY, t.GyroZ,
+                        t.AccelX, t.AccelY, t.AccelZ));
+                }
+
                 _pnlBatteryBar.Invalidate();
                 _pnlLiveCanvas.Invalidate();
             }
@@ -2880,6 +3399,11 @@ namespace DualSenseHub
             if (e.Index < 0 || e.Index >= _lstControllers.Items.Count) return;
             ControllerListItem item = _lstControllers.Items[e.Index] as ControllerListItem;
             if (item == null) return;
+
+            if (_fontListName == null) _fontListName = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            if (_fontListBat == null) _fontListBat = new Font("Segoe UI", 9.3f, FontStyle.Bold);
+            if (_fontListPill == null) _fontListPill = new Font("Segoe UI", 7.1f, FontStyle.Bold);
+            if (_fontListSub == null) _fontListSub = new Font("Segoe UI", 7.8f);
 
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -2916,13 +3440,12 @@ namespace DualSenseHub
                 g.FillEllipse(dot, card.X + 13f, card.Y + 14f, 8f, 8f);
             }
 
-            using (Font fName = new Font("Segoe UI", 9.5f, FontStyle.Bold))
             using (SolidBrush bName = new SolidBrush(UiTheme.TextPrimary))
             using (StringFormat sfName = new StringFormat())
             {
                 sfName.Trimming = StringTrimming.EllipsisCharacter;
                 sfName.FormatFlags = StringFormatFlags.NoWrap;
-                g.DrawString(item.Name, fName, bName, new RectangleF(card.X + 26f, card.Y + 9f, card.Width - 88f, 20f), sfName);
+                g.DrawString(item.Name, _fontListName, bName, new RectangleF(card.X + 26f, card.Y + 9f, card.Width - 88f, 20f), sfName);
             }
 
             if (item.IsConnected)
@@ -2944,13 +3467,12 @@ namespace DualSenseHub
                 }
 
                 RectangleF batRect = new RectangleF(card.Right - 62f, card.Y + 8f, 52f, 20f);
-                using (Font fBat = new Font("Segoe UI", 9.3f, FontStyle.Bold))
                 using (SolidBrush bBat = new SolidBrush(batColor))
                 using (StringFormat sfBat = new StringFormat())
                 {
                     sfBat.Alignment = StringAlignment.Far;
                     sfBat.LineAlignment = StringAlignment.Center;
-                    g.DrawString(batText, fBat, bBat, batRect, sfBat);
+                    g.DrawString(batText, _fontListBat, bBat, batRect, sfBat);
                 }
             }
 
@@ -2958,14 +3480,13 @@ namespace DualSenseHub
             RectangleF pillRect = new RectangleF(card.Right - 46f, card.Y + 35f, 36f, 18f);
             Color pillBg = string.Equals(modeTag, "PS5") ? UiTheme.BgControl : UiTheme.AccentBlue;
             using (SolidBrush pBr = new SolidBrush(pillBg))
-            using (Font fPill = new Font("Segoe UI", 7.1f, FontStyle.Bold))
             using (SolidBrush pTxt = new SolidBrush(UiTheme.TextPrimary))
             using (StringFormat sfPill = new StringFormat())
             {
                 UiGfx.FillRoundedRect(g, pBr, pillRect, 5f);
                 sfPill.Alignment = StringAlignment.Center;
                 sfPill.LineAlignment = StringAlignment.Center;
-                g.DrawString(modeTag, fPill, pTxt, pillRect, sfPill);
+                g.DrawString(modeTag, _fontListPill, pTxt, pillRect, sfPill);
             }
 
             string sub;
@@ -2979,13 +3500,12 @@ namespace DualSenseHub
                 sub = string.Format("Offline · {0}", item.MacAddress);
             }
 
-            using (Font fSub = new Font("Segoe UI", 7.8f))
             using (SolidBrush bSub = new SolidBrush(UiTheme.TextSecondary))
             using (StringFormat sfSub = new StringFormat())
             {
                 sfSub.Trimming = StringTrimming.EllipsisCharacter;
                 sfSub.FormatFlags = StringFormatFlags.NoWrap;
-                g.DrawString(sub, fSub, bSub, new RectangleF(card.X + 26f, card.Y + 36f, card.Width - 76f, 18f), sfSub);
+                g.DrawString(sub, _fontListSub, bSub, new RectangleF(card.X + 26f, card.Y + 36f, card.Width - 76f, 18f), sfSub);
             }
         }
 

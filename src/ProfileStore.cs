@@ -100,6 +100,24 @@ namespace DualSenseHub
         [DataMember(Order = 18)]
         public bool DisableGameRumble { get; set; }
 
+        [DataMember(Order = 19)]
+        public bool RainbowSyncEnabled { get; set; }
+
+        [DataMember(Order = 20)]
+        public double RainbowCycleSeconds { get; set; }
+
+        [DataMember(Order = 21)]
+        public int RainbowPhaseOffsetDeg { get; set; }
+
+        [DataMember(Order = 22)]
+        public bool RainbowReverse { get; set; }
+
+        [DataMember(Order = 23)]
+        public string RainbowStyle { get; set; }
+
+        [DataMember(Order = 24)]
+        public byte RainbowColorsMask { get; set; }
+
         public ControllerProfile()
         {
             MacAddress = "";
@@ -120,6 +138,12 @@ namespace DualSenseHub
             EmulationMode = "Native";
             DisableAutoHidHide = false;
             DisableGameRumble = false;
+            RainbowSyncEnabled = false;
+            RainbowCycleSeconds = 6.5;
+            RainbowPhaseOffsetDeg = 0;
+            RainbowReverse = false;
+            RainbowStyle = "Smooth";
+            RainbowColorsMask = 0x7F;
         }
 
         public void EnsureDefaults()
@@ -130,6 +154,17 @@ namespace DualSenseHub
             if (LeftTrigger == null) LeftTrigger = new TriggerConfig();
             if (Name == null) Name = "";
             if (LastSeenUtc == null) LastSeenUtc = "";
+            if (double.IsNaN(RainbowCycleSeconds) || double.IsInfinity(RainbowCycleSeconds) || RainbowCycleSeconds < 1.0)
+            {
+                RainbowCycleSeconds = 6.5;
+            }
+            else if (RainbowCycleSeconds > 30.0)
+            {
+                RainbowCycleSeconds = 30.0;
+            }
+            RainbowPhaseOffsetDeg = ((RainbowPhaseOffsetDeg % 360) + 360) % 360;
+            if (string.IsNullOrEmpty(RainbowStyle)) RainbowStyle = "Smooth";
+            if (RainbowColorsMask == 0) RainbowColorsMask = 0x7F;
             MacAddress = NativeHid.FormatMac(MacAddress);
         }
 
@@ -155,6 +190,12 @@ namespace DualSenseHub
             p.EmulationMode = EmulationMode;
             p.DisableAutoHidHide = DisableAutoHidHide;
             p.DisableGameRumble = DisableGameRumble;
+            p.RainbowSyncEnabled = RainbowSyncEnabled;
+            p.RainbowCycleSeconds = RainbowCycleSeconds;
+            p.RainbowPhaseOffsetDeg = RainbowPhaseOffsetDeg;
+            p.RainbowReverse = RainbowReverse;
+            p.RainbowStyle = RainbowStyle;
+            p.RainbowColorsMask = RainbowColorsMask;
             return p;
         }
 

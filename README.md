@@ -2,19 +2,20 @@
   <img src="assets/app-icon.png" alt="Logo de Unique Dualsense 9irdev" width="112" />
 </p>
 
-# Unique Dualsense 9irdev (Windows) · v1.4.0
+# Unique Dualsense 9irdev (Windows) · v1.5.0
 
 Aplicación nativa, ligera y sin dependencias externas para Windows (compilada sobre .NET Framework 4.8) pensada para gestionar mandos **Sony DualSense / DualSense Edge** por **Bluetooth** y **USB**.
 
-## Novedades en v1.4.0
+## Novedades en v1.5.0
 
-- **Nuevo logo e icono nativo**: emblema oficial de **Unique Dualsense 9irdev** (`assets/app-icon.ico` multi-resolución y `assets/app-icon.png`) integrado en el ejecutable, barra de tareas, bandeja del sistema, barra lateral, instalador y accesos directos.
-- **Rebranding sin pérdida de datos**: mantiene intactos tus perfiles previos (`%APPDATA%\DualSenseHub\config.json`), clave HMAC-DPAPI y migración limpia de ejecutables y accesos directos al actualizar.
-- **Auditoría visual completa**:
-  - Scrollbars verticales GDI+ oscuros (`DarkScrollPanel`) sin barras blancas nativas ni scrollbars horizontales incluso en tamaño mínimo (`980×650`).
-  - Direcciones MAC visibles completas en el panel lateral (`284 px`), contraste mejorado (`TextMuted` accesible), tarjetas y cabecera alineadas en rejilla derecha unificada.
-  - Barra de batería estilo pila con indicador `"Sin señal"`, etiquetas centradas en `Monitor`, pista uniforme en sliders RGB, menús contextuales oscuros (`DarkMenuRenderer`) y vista previa DualSense refinada (`DualSenseHeroPreview`).
-  - Asignación resiliente de `SerialNo` en `VirtualGamepadSession` frente a instancias previas o puertos ocupados en `ViGEmBus`.
+- **Arquitectura asíncrona sin bloqueos ni congelamientos**:
+  - Descubrimiento HID optimizado (`EnumerateDualSensePaths` + `ProbeDualSenseDevice`) sin consultar Feature Reports bloqueantes (`0x09` / `0x20`) en el hilo principal ni reabrir dispositivos ya conectados o con timeout (cooldown de 30 s).
+  - Escaneo periódico, aplicación de perfiles con coalescencia, cambios de modo HidHide/ViGEmBus y motor de efectos dinámicos (`25 FPS` en hilo dedicado) ejecutados completamente fuera del hilo de interfaz gráfica.
+  - Optimización de repintado en telemetría y fuentes cacheadas en el listado lateral (`0–7 ms` máximos de frame UI frente a congelamientos de `5–10 s` previos).
+- **Arcoíris sincronizado con LEDs de las patas (para mandos compatibles)**:
+  - Opción activable por perfil dentro de **Luces → Arcoíris**: *Sincronizar arcoíris con LEDs de las patas (mandos compatibles)*.
+  - Calibración rápida en **2 clics** (`1. Marcar inicio` → `2. Pulsa al volver al color inicial`) que mide automáticamente la duración exacta de una vuelta completa y alinea la fase en directo.
+  - Botón **Sincronizar ahora**, duración de vuelta (`1.0 s – 30.0 s`), ajuste fino de fase (`0° – 359°`), invertir dirección, modo de transición (`Continuo`, `Fundido colores`, `Por pasos`) y selector individual de los **8 colores permitidos** (`Rojo`, `Naranja`, `Amarillo`, `Verde`, `Cian`, `Azul`, `Morado`, `Blanco`).
 
 ## Características principales
 
@@ -28,7 +29,7 @@ Aplicación nativa, ligera y sin dependencias externas para Windows (compilada s
 
 ## Instalación y descarga
 
-Descarga **`UniqueDualsense9irdev-Setup-v1.4.0.exe`** desde la sección **Releases** del repositorio y ejecútalo en Windows.
+Descarga **`UniqueDualsense9irdev-Setup-v1.5.0.exe`** desde la sección **Releases** del repositorio y ejecútalo en Windows.
 
 - **Carpeta de perfiles configurable**: por defecto en `%APPDATA%\DualSenseHub` (editable en **Ajustes y carpeta de perfiles**).
 - **Actualizaciones seguras**: conserva intacto tu `config.json`, reemplaza automáticamente el binario previo y genera respaldo en `backups\` antes de migrar versiones.
@@ -41,7 +42,7 @@ Descarga **`UniqueDualsense9irdev-Setup-v1.4.0.exe`** desde la sección **Releas
 
 Genera en `dist\`:
 - `dist\UniqueDualsense9irdev.exe`
-- `dist\UniqueDualsense9irdev-Setup-v1.4.0.exe`
+- `dist\UniqueDualsense9irdev-Setup-v1.5.0.exe`
 
 ## Notas Bluetooth vs USB
 

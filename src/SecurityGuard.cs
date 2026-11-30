@@ -475,6 +475,23 @@ namespace DualSenseHub
             p.PlayerLedsMask = (byte)(p.PlayerLedsMask & 0x1F);
             if (p.PlayerLedBrightness > 2) p.PlayerLedBrightness = 0;
             if (p.MuteLedMode > 2) p.MuteLedMode = 0;
+
+            if (double.IsNaN(p.RainbowCycleSeconds) || double.IsInfinity(p.RainbowCycleSeconds) || p.RainbowCycleSeconds < 1.0)
+            {
+                p.RainbowCycleSeconds = 6.5;
+            }
+            else if (p.RainbowCycleSeconds > 30.0)
+            {
+                p.RainbowCycleSeconds = 30.0;
+            }
+            p.RainbowPhaseOffsetDeg = ((p.RainbowPhaseOffsetDeg % 360) + 360) % 360;
+            if (!string.Equals(p.RainbowStyle, "Smooth", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(p.RainbowStyle, "PaletteFade", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(p.RainbowStyle, "PaletteStep", StringComparison.OrdinalIgnoreCase))
+            {
+                p.RainbowStyle = "Smooth";
+            }
+            if (p.RainbowColorsMask == 0) p.RainbowColorsMask = 0x7F;
             return p;
         }
 
