@@ -399,23 +399,31 @@ namespace DualSenseHub
             if (string.Equals(mode, "Native", StringComparison.OrdinalIgnoreCase))
             {
                 UnplugVirtualPad();
+                bool syncOk = true;
+                string syncMsg = "";
+                bool needsAdmin = false;
                 if (reconcileHidHide != null)
                 {
-                    string syncMsg;
-                    bool needsAdmin;
-                    reconcileHidHide(allowUac, out syncMsg, out needsAdmin);
+                    if (HidHideManager.IsInstalled)
+                    {
+                        syncOk = reconcileHidHide(allowUac, out syncMsg, out needsAdmin);
+                    }
+                    else
+                    {
+                        IsHiddenInHidHide = false;
+                        HidHideNeedsAdmin = false;
+                    }
                 }
                 else if (IsHiddenInHidHide)
                 {
-                    string unhideMsg;
-                    bool needsAdmin;
-                    if (HidHideManager.UnhideController(DeviceInstanceId, allowUac, out unhideMsg, out needsAdmin))
+                    if (HidHideManager.UnhideController(DeviceInstanceId, allowUac, out syncMsg, out needsAdmin))
                     {
                         IsHiddenInHidHide = false;
                         HidHideNeedsAdmin = false;
                     }
                     else
                     {
+                        syncOk = false;
                         HidHideNeedsAdmin = needsAdmin;
                     }
                 }
@@ -424,7 +432,14 @@ namespace DualSenseHub
                     HidHideNeedsAdmin = false;
                 }
                 ActiveEmulationMode = "Native";
-                EmulationStatusMessage = "Modo Nativo PS5 activo: los juegos compatibles ven tu DualSense real.";
+                if (HidHideManager.IsInstalled && !syncOk && !string.IsNullOrEmpty(syncMsg))
+                {
+                    EmulationStatusMessage = "Modo Nativo PS5 · Aviso HidHide: " + syncMsg;
+                }
+                else
+                {
+                    EmulationStatusMessage = "Modo Nativo PS5 activo: los juegos compatibles ven tu DualSense real.";
+                }
                 ApplyProfile(syncedProf, false);
                 ScheduleLightbarReinforce(syncedProf);
                 return;

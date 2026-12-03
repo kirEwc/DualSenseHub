@@ -4,5 +4,5 @@ using System.Reflection;
 [assembly: AssemblyDescription("Controlador y gestor de perfiles para mandos Sony DualSense en Windows por 9irdev")]
 [assembly: AssemblyCompany("9irdev")]
 [assembly: AssemblyProduct("Unique Dualsense 9irdev")]
-[assembly: AssemblyVersion("1.6.1.0")]
-[assembly: AssemblyFileVersion("1.6.1.0")]
+[assembly: AssemblyVersion("1.6.2.0")]
+[assembly: AssemblyFileVersion("1.6.2.0")]

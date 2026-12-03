@@ -478,6 +478,53 @@ namespace DualSenseHub
             }
         }
 
+        private static bool IsHidHideClientOpen()
+        {
+            try
+            {
+                Process[] procs = Process.GetProcessesByName("HidHideClient");
+                return procs != null && procs.Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static List<string> BuildCliCommandSequence(string exePath, HidHideReconcilePlan plan)
+        {
+            List<string> cmds = new List<string>();
+            if (plan == null) return cmds;
+
+            if (plan.CloakShouldBeOn)
+            {
+                if (!string.IsNullOrEmpty(exePath))
+                {
+                    cmds.Add(string.Format("--app-reg \"{0}\"", exePath));
+                }
+                cmds.Add("--inv-off");
+                for (int i = 0; i < plan.ToUnhide.Count; i++)
+                {
+                    cmds.Add(string.Format("--dev-unhide \"{0}\"", plan.ToUnhide[i]));
+                }
+                for (int i = 0; i < plan.ToHide.Count; i++)
+                {
+                    cmds.Add(string.Format("--dev-hide \"{0}\"", plan.ToHide[i]));
+                }
+                cmds.Add("--cloak-on");
+            }
+            else
+            {
+                cmds.Add("--cloak-off");
+                for (int i = 0; i < plan.ToUnhide.Count; i++)
+                {
+                    cmds.Add(string.Format("--dev-unhide \"{0}\"", plan.ToUnhide[i]));
+                }
+            }
+
+            return cmds;
+        }
+
         private static bool RunCliWithOutput(string arguments, bool allowUac, out string stdout, out string message, out bool needsAdmin)
         {
             stdout = "";
@@ -539,11 +586,30 @@ namespace DualSenseHub
                         message = "HidHide actualizado correctamente.";
                         return true;
                     }
-                    if (p.ExitCode == 5)
-                    {
-                        needsAdmin = true;
-                    }
                     string detail = !string.IsNullOrEmpty(stderr) ? stderr.Trim() : stdout.Trim();
+                    bool isAccessDenied = (p.ExitCode == 5) ||
+                        (detail.IndexOf("0x0005", StringComparison.OrdinalIgnoreCase) >= 0);
+
+                    if (isAccessDenied)
+                    {
+                        if (!isAdmin)
+                        {
+                            needsAdmin = true;
+                            message = "HidHide requiere permisos de Administrador para ocultar/mostrar el mando físico.";
+                        }
+                        else if (IsHidHideClientOpen())
+                        {
+                            needsAdmin = false;
+                            message = "Cierra la ventana de HidHide Configuration Client para aplicar cambios (solo permite 1 cliente a la vez).";
+                        }
+                        else
+                        {
+                            needsAdmin = false;
+                            message = "HidHide rechazó el acceso exclusivo al driver (0x0005). Cierra HidHide Client si está abierto.";
+                        }
+                        return false;
+                    }
+
                     message = string.IsNullOrEmpty(detail)
                         ? string.Format("HidHideCLI devolvió código {0}.", p.ExitCode)
                         : detail;
@@ -596,6 +662,7 @@ namespace DualSenseHub
 
             List<string> currentHidden = new List<string>();
             List<HidHideGamingEntry> gamingEntries = new List<HidHideGamingEntry>();
+            bool devListOk = false;
 
             if (isAdmin)
             {
@@ -603,7 +670,15 @@ namespace DualSenseHub
                 bool admList;
                 if (RunCliWithOutput("--dev-list", false, out outList, out msgList, out admList))
                 {
+                    devListOk = true;
                     currentHidden = ParseDeviceListOutput(outList);
+                }
+                else if (msgList.IndexOf("HidHide Client", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         msgList.IndexOf("0x0005", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    message = msgList;
+                    needsAdmin = admList;
+                    return false;
                 }
 
                 string outGaming, msgGaming;
@@ -616,21 +691,60 @@ namespace DualSenseHub
 
             HidHideReconcilePlan plan = ComputeReconcilePlan(targets, gamingEntries, currentHidden);
 
-            StringBuilder args = new StringBuilder();
-            args.AppendFormat("--app-reg \"{0}\" --inv-off", exePath);
-
-            for (int i = 0; i < plan.ToUnhide.Count; i++)
+            // Defensa extra: si --dev-list fallo, asegurar --dev-unhide explicito para targets en modo Nativo
+            if (!devListOk && targets != null)
             {
-                args.AppendFormat(" --dev-unhide \"{0}\"", plan.ToUnhide[i]);
+                HashSet<string> unhideSet = new HashSet<string>(plan.ToUnhide, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    HidHideControllerTarget t = targets[i];
+                    if (t == null || t.ShouldHide) continue;
+                    if (!string.IsNullOrEmpty(t.HidInstanceId) && SecurityGuard.IsValidHidInstanceId(t.HidInstanceId) &&
+                        IsPhysicalDualSenseId(t.HidInstanceId) && unhideSet.Add(t.HidInstanceId))
+                    {
+                        plan.ToUnhide.Add(t.HidInstanceId.ToUpperInvariant());
+                    }
+                    if (!string.IsNullOrEmpty(t.ParentInstanceId) && SecurityGuard.IsValidHidInstanceId(t.ParentInstanceId) &&
+                        IsPhysicalDualSenseId(t.ParentInstanceId) && unhideSet.Add(t.ParentInstanceId))
+                    {
+                        plan.ToUnhide.Add(t.ParentInstanceId.ToUpperInvariant());
+                    }
+                }
             }
-            for (int i = 0; i < plan.ToHide.Count; i++)
-            {
-                args.AppendFormat(" --dev-hide \"{0}\"", plan.ToHide[i]);
-            }
-            args.Append(plan.CloakShouldBeOn ? " --cloak-on" : " --cloak-off");
 
-            bool ok = RunCli(args.ToString(), allowUac, out message, out needsAdmin);
-            if (ok)
+            List<string> cmds = BuildCliCommandSequence(exePath, plan);
+            bool allOk = true;
+            string lastError = "";
+            bool anyNeedsAdmin = false;
+
+            for (int i = 0; i < cmds.Count; i++)
+            {
+                string cmd = cmds[i];
+                string stepMsg;
+                bool stepNeedsAdmin;
+                bool stepOk = RunCli(cmd, allowUac, out stepMsg, out stepNeedsAdmin);
+                if (!stepOk)
+                {
+                    bool isExclusiveOrAdmin = stepNeedsAdmin ||
+                        stepMsg.IndexOf("0x0005", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        stepMsg.IndexOf("HidHide Client", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        stepMsg.IndexOf("HidHide Configuration Client", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    bool isBenignUnhide = cmd.StartsWith("--dev-unhide", StringComparison.OrdinalIgnoreCase) && !isExclusiveOrAdmin;
+                    if (!isBenignUnhide)
+                    {
+                        allOk = false;
+                        lastError = stepMsg;
+                        if (stepNeedsAdmin) anyNeedsAdmin = true;
+                        if (isExclusiveOrAdmin) break;
+                    }
+                }
+            }
+
+            needsAdmin = anyNeedsAdmin;
+            message = allOk ? "HidHide actualizado correctamente." : lastError;
+
+            if (allOk)
             {
                 lock (_lock)
                 {
@@ -641,7 +755,7 @@ namespace DualSenseHub
                     }
                 }
             }
-            return ok;
+            return allOk;
         }
 
         public static bool HideController(string exePath, string instanceId, bool allowUac, out string message, out bool needsAdmin)
@@ -665,23 +779,30 @@ namespace DualSenseHub
 
         public static bool UnhideController(string instanceId, bool allowUac, out string message, out bool needsAdmin)
         {
+            message = "";
+            needsAdmin = false;
             if (!SecurityGuard.IsValidHidInstanceId(instanceId))
             {
-                needsAdmin = false;
                 message = "Identificador HID inválido rechazado por validación de seguridad.";
                 return false;
             }
 
             string parentId = GetParentInstanceId(instanceId);
-            StringBuilder args = new StringBuilder();
-            args.AppendFormat("--dev-unhide \"{0}\"", instanceId);
+            bool ok1 = RunCli(string.Format("--dev-unhide \"{0}\"", instanceId), allowUac, out message, out needsAdmin);
+            bool ok2 = true;
             if (!string.IsNullOrEmpty(parentId) && IsPhysicalDualSenseId(parentId))
             {
-                args.AppendFormat(" --dev-unhide \"{0}\"", parentId);
+                string msg2;
+                bool adm2;
+                ok2 = RunCli(string.Format("--dev-unhide \"{0}\"", parentId), allowUac, out msg2, out adm2);
+                if (!ok2 && ok1)
+                {
+                    message = msg2;
+                    needsAdmin = adm2;
+                }
             }
 
-            bool ok = RunCli(args.ToString(), allowUac, out message, out needsAdmin);
-            if (ok)
+            if (ok1 || ok2)
             {
                 lock (_lock)
                 {
@@ -689,7 +810,7 @@ namespace DualSenseHub
                     if (!string.IsNullOrEmpty(parentId)) _hiddenByUs.Remove(parentId);
                 }
             }
-            return ok;
+            return ok1 && ok2;
         }
 
         public static void UnhideAllTracked(bool allowUac)
@@ -730,29 +851,24 @@ namespace DualSenseHub
                 }
             }
 
-            if (toUnhide.Count == 0) return;
+            string msg;
+            bool needsAdmin;
+            if (!hasUnrelated)
+            {
+                RunCli("--cloak-off", allowUac, out msg, out needsAdmin);
+            }
 
-            StringBuilder args = new StringBuilder();
             foreach (string id in toUnhide)
             {
                 if (SecurityGuard.IsValidHidInstanceId(id))
                 {
-                    args.AppendFormat("--dev-unhide \"{0}\" ", id);
+                    RunCli(string.Format("--dev-unhide \"{0}\"", id), allowUac, out msg, out needsAdmin);
                 }
-            }
-            if (!hasUnrelated)
-            {
-                args.Append("--cloak-off");
             }
 
-            string msg;
-            bool needsAdmin;
-            if (RunCli(args.ToString().Trim(), allowUac, out msg, out needsAdmin))
+            lock (_lock)
             {
-                lock (_lock)
-                {
-                    _hiddenByUs.Clear();
-                }
+                _hiddenByUs.Clear();
             }
         }
 
