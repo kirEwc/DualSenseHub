@@ -152,12 +152,16 @@ namespace DualSenseHub
         private bool _firmwareQueried;
         private volatile bool _globalDisableGameRumble;
 
+        public delegate bool HidHideSyncDelegate(bool allowUac, out string statusMessage, out bool needsAdmin);
+
         public DualSenseDeviceInfo Info { get; private set; }
         public string DeviceInstanceId { get; private set; }
+        public string ParentInstanceId { get; private set; }
         public string ActiveEmulationMode { get; private set; }
         public string EmulationStatusMessage { get; private set; }
         public bool HidHideNeedsAdmin { get; private set; }
         public bool IsHiddenInHidHide { get; private set; }
+        public bool ShouldHidePhysicalInHidHide { get; private set; }
 
         public bool IsAlive
         {
@@ -168,6 +172,7 @@ namespace DualSenseHub
         {
             Info = info;
             DeviceInstanceId = HidHideManager.DevicePathToInstanceId(info.DevicePath);
+            ParentInstanceId = HidHideManager.GetParentInstanceId(DeviceInstanceId);
             ActiveEmulationMode = "Native";
             EmulationStatusMessage = "Modo Nativo PS5 activo.";
             _telemetry = new DualSenseTelemetry();
@@ -354,7 +359,18 @@ namespace DualSenseHub
             });
         }
 
+        public void UpdateHidHideState(bool isHidden, bool needsAdmin)
+        {
+            IsHiddenInHidHide = isHidden;
+            HidHideNeedsAdmin = needsAdmin;
+        }
+
         public void ApplyEmulationMode(ViGEmBusConnection vigemBus, string exePath, ControllerProfile prof, bool allowUac)
+        {
+            ApplyEmulationMode(vigemBus, exePath, prof, allowUac, null);
+        }
+
+        public void ApplyEmulationMode(ViGEmBusConnection vigemBus, string exePath, ControllerProfile prof, bool allowUac, HidHideSyncDelegate reconcileHidHide)
         {
             if (!IsAlive || prof == null) return;
 
@@ -378,10 +394,18 @@ namespace DualSenseHub
                 mode = "Native";
             }
 
+            ShouldHidePhysicalInHidHide = (!string.Equals(mode, "Native", StringComparison.OrdinalIgnoreCase) && !prof.DisableAutoHidHide);
+
             if (string.Equals(mode, "Native", StringComparison.OrdinalIgnoreCase))
             {
                 UnplugVirtualPad();
-                if (IsHiddenInHidHide)
+                if (reconcileHidHide != null)
+                {
+                    string syncMsg;
+                    bool needsAdmin;
+                    reconcileHidHide(allowUac, out syncMsg, out needsAdmin);
+                }
+                else if (IsHiddenInHidHide)
                 {
                     string unhideMsg;
                     bool needsAdmin;
@@ -412,22 +436,22 @@ namespace DualSenseHub
             {
                 if (HidHideManager.IsInstalled)
                 {
-                    if (!IsHiddenInHidHide)
+                    string hidMsg;
+                    bool needsAdmin;
+                    bool hidOk;
+                    if (reconcileHidHide != null)
                     {
-                        string hidMsg;
-                        bool needsAdmin;
-                        bool hidOk = HidHideManager.HideController(exePath, DeviceInstanceId, allowUac, out hidMsg, out needsAdmin);
-                        IsHiddenInHidHide = hidOk;
-                        HidHideNeedsAdmin = needsAdmin;
-                        hidStatus = hidOk
-                            ? "HidHide ocultó el mando físico (sin doble mando)."
-                            : hidMsg;
+                        hidOk = reconcileHidHide(allowUac, out hidMsg, out needsAdmin);
                     }
                     else
                     {
-                        HidHideNeedsAdmin = false;
-                        hidStatus = "HidHide ocultó el mando físico (sin doble mando).";
+                        hidOk = HidHideManager.HideController(exePath, DeviceInstanceId, allowUac, out hidMsg, out needsAdmin);
+                        IsHiddenInHidHide = hidOk;
+                        HidHideNeedsAdmin = needsAdmin;
                     }
+                    hidStatus = hidOk
+                        ? "HidHide ocultó el mando físico (sin doble mando)."
+                        : hidMsg;
                 }
                 else
                 {
@@ -437,7 +461,13 @@ namespace DualSenseHub
             }
             else
             {
-                if (IsHiddenInHidHide)
+                if (reconcileHidHide != null)
+                {
+                    string unhideMsg;
+                    bool needsAdmin;
+                    reconcileHidHide(allowUac, out unhideMsg, out needsAdmin);
+                }
+                else if (IsHiddenInHidHide)
                 {
                     string unhideMsg;
                     bool needsAdmin;
@@ -902,6 +932,7 @@ namespace DualSenseHub
         private readonly ProfileStore _store;
         private readonly string _exePath;
         private readonly object _sync = new object();
+        private readonly object _hidHideSyncLock = new object();
         private readonly Dictionary<string, ActiveController> _controllers = new Dictionary<string, ActiveController>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _failedPathCooldown = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly object _pendingApplyLock = new object();
@@ -1147,14 +1178,55 @@ namespace DualSenseHub
                 if (prof.AutoApplyOnConnect)
                 {
                     ac.ApplyProfile(prof, true);
-                    ac.ApplyEmulationMode(_vigemBus, _exePath, prof, false);
+                    ac.ApplyEmulationMode(_vigemBus, _exePath, prof, false, ReconcileAllHidHide);
                     ScheduleDelayedReapply(ac, prof);
                 }
+            }
+
+            if (toDispose.Count > 0 && newlyConnected.Count == 0 && HidHideManager.IsInstalled)
+            {
+                string ignoreMsg;
+                bool ignoreAdmin;
+                ReconcileAllHidHide(false, out ignoreMsg, out ignoreAdmin);
             }
 
             if (changed)
             {
                 RaiseControllersChanged();
+            }
+        }
+
+        private bool ReconcileAllHidHide(bool allowUac, out string statusMessage, out bool needsAdmin)
+        {
+            statusMessage = "";
+            needsAdmin = false;
+            if (!HidHideManager.IsInstalled)
+            {
+                statusMessage = "HidHide no detectado (podría verse doble mando).";
+                return false;
+            }
+
+            lock (_hidHideSyncLock)
+            {
+                List<ActiveController> active = GetConnectedControllers();
+                List<HidHideControllerTarget> targets = new List<HidHideControllerTarget>();
+                for (int i = 0; i < active.Count; i++)
+                {
+                    ActiveController ac = active[i];
+                    HidHideControllerTarget t = new HidHideControllerTarget();
+                    t.MacAddress = ac.Info.MacAddress;
+                    t.HidInstanceId = ac.DeviceInstanceId;
+                    t.ParentInstanceId = ac.ParentInstanceId;
+                    t.ShouldHide = ac.ShouldHidePhysicalInHidHide;
+                    targets.Add(t);
+                }
+
+                bool ok = HidHideManager.SyncControllers(_exePath, targets, allowUac, out statusMessage, out needsAdmin);
+                for (int i = 0; i < active.Count; i++)
+                {
+                    active[i].UpdateHidHideState(ok && active[i].ShouldHidePhysicalInHidHide, needsAdmin);
+                }
+                return ok;
             }
         }
 
@@ -1186,7 +1258,20 @@ namespace DualSenseHub
                 if (_controllers.TryGetValue(mac, out ac))
                 {
                     _controllers.Remove(mac);
-                    ThreadPool.QueueUserWorkItem(delegate { try { ac.Dispose(); } catch { } });
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        try { ac.Dispose(); } catch { }
+                        try
+                        {
+                            if (!_disposed && HidHideManager.IsInstalled)
+                            {
+                                string msg;
+                                bool adm;
+                                ReconcileAllHidHide(false, out msg, out adm);
+                            }
+                        }
+                        catch { }
+                    });
                     removed = true;
                 }
             }
@@ -1299,7 +1384,7 @@ namespace DualSenseHub
         {
             ActiveController ac = GetActive(mac);
             if (ac == null) return;
-            ac.ApplyEmulationMode(_vigemBus, _exePath, profile, allowUac);
+            ac.ApplyEmulationMode(_vigemBus, _exePath, profile, allowUac, ReconcileAllHidHide);
         }
 
         public void ApplyEmulationModeAsync(string mac, ControllerProfile profile, bool allowUac, Action onCompleted)
@@ -1383,7 +1468,7 @@ namespace DualSenseHub
                 if (prof != null)
                 {
                     active[i].ApplyProfile(prof, true);
-                    active[i].ApplyEmulationMode(_vigemBus, _exePath, prof, false);
+                    active[i].ApplyEmulationMode(_vigemBus, _exePath, prof, false, ReconcileAllHidHide);
                 }
             }
         }

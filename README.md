@@ -2,21 +2,18 @@
   <img src="assets/app-icon.png" alt="Logo de Unique Dualsense 9irdev" width="112" />
 </p>
 
-# Unique Dualsense 9irdev (Windows) · v1.6.0
+# Unique Dualsense 9irdev (Windows) · v1.6.1
 
 Aplicación nativa, ligera y sin dependencias externas para Windows (compilada sobre .NET Framework 4.8) pensada para gestionar mandos **Sony DualSense / DualSense Edge** por **Bluetooth** y **USB**.
 
-## Novedades en v1.6.0
+## Novedades en v1.6.1
 
-- **Perfil binario cifrado (`.ds9profile`) e inmutable automáticamente**:
-  - Los perfiles ya no se guardan en JSON plano ni se sobrescriben al abrir la app, seleccionar un mando o conectar por HID/Bluetooth: se almacenan en **`profiles.ds9profile`** dentro de un contenedor binario **DPAPI (`CurrentUser`) + HMAC-SHA256** (`DS9P`) con atributo de solo lectura (`ReadOnly`).
-  - Migración automática y segura desde `config.json` previo (creando copia en `backups\` y eliminando el JSON plano heredado).
-  - La selección del último mando activo (`LastSelectedMac`) se guarda aparte en el Registro de Windows (`HKCU\Software\DualSenseHub`) para no tocar jamás tu archivo de perfil.
-- **Blindaje del color del touchpad al cambiar entre PS4 y PS5**:
-  - `ApplyEmulationMode` reimpone inmediatamente el color elegido (y refuerza a `350 ms`, `900 ms` y `1800 ms`) tras cambiar entre **Nativo PS5**, **PlayStation (DS4)** y **Xbox 360** o liberar HidHide.
-  - Keep-alive automático no bloqueante para color fijo (`Solid`) cada `1.5 s` y corrección en `SetRumble` para jamás revertir al azul predeterminado.
-- **Incluye todas las mejoras previas (`v1.5.x`)**:
-  - Botón global permanente para deshabilitar la vibración en juegos, corrección `valid_flag2` + máscara de LEDs de jugador, arquitectura asíncrona sin bloqueos (`0–7 ms` UI) y arcoíris sincronizado con LEDs de las patas.
+- **Reconciliación completa de HidHide (cero mandos duplicados ni dispositivos residuales)**:
+  - Oculta **tanto el nodo hijo (`HID\...`) como el nodo padre/contenedor (`BTHENUM\...` / `USB\...`)** de cada DualSense físico en modo **PlayStation (DS4)** o **Xbox 360** usando `CfgMgr32` + `HidHideCLI --dev-gaming` / `--dev-list`.
+  - Al cambiar entre **Nativo PS5 ↔ PlayStation (DS4) ↔ Xbox 360**, cambiar entre varios mandos conectados o desconectar/cerrar la app, reconcilia automáticamente toda la lista de HidHide: desoculta los mandos físicos que pasan a Nativo PS5, limpia IDs antiguos/huérfanos y garantiza que los mandos virtuales de ViGEm (`DS4` / `Xbox 360`) permanezcan siempre visibles.
+- **Incluye todas las mejoras de v1.6.0 y v1.5.x**:
+  - **Perfil binario cifrado (`.ds9profile`)** con DPAPI + HMAC-SHA256 en modo solo lectura sin sobrescrituras automáticas.
+  - **Blindaje del color del touchpad** al cambiar entre modos PS4/PS5, botón global para deshabilitar vibración en juegos, corrección `valid_flag2`, arquitectura asíncrona sin bloqueos y arcoíris sincronizado con LEDs de las patas.
 
 ## Características principales
 
@@ -30,7 +27,7 @@ Aplicación nativa, ligera y sin dependencias externas para Windows (compilada s
 
 ## Instalación y descarga
 
-Descarga **`UniqueDualsense9irdev-Setup-v1.6.0.exe`** desde la sección **Releases** del repositorio y ejecútalo en Windows.
+Descarga **`UniqueDualsense9irdev-Setup-v1.6.1.exe`** desde la sección **Releases** del repositorio y ejecútalo en Windows.
 
 - **Carpeta de perfiles configurable**: por defecto en `%APPDATA%\DualSenseHub` (editable en **Ajustes y carpeta de perfiles**).
 - **Actualizaciones seguras**: migra y conserva intactos tus perfiles previos, reemplaza automáticamente el binario previo y genera respaldo en `backups\` antes de migrar versiones.
@@ -43,7 +40,7 @@ Descarga **`UniqueDualsense9irdev-Setup-v1.6.0.exe`** desde la sección **Releas
 
 Genera en `dist\`:
 - `dist\UniqueDualsense9irdev.exe`
-- `dist\UniqueDualsense9irdev-Setup-v1.6.0.exe`
+- `dist\UniqueDualsense9irdev-Setup-v1.6.1.exe`
 
 ## Notas Bluetooth vs USB
 

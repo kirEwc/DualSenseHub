@@ -101,7 +101,11 @@ namespace DualSenseHub
         {
             if (string.IsNullOrEmpty(instanceId)) return false;
             if (instanceId.Length < 10 || instanceId.Length > 260) return false;
-            if (!instanceId.StartsWith("HID\\", StringComparison.OrdinalIgnoreCase)) return false;
+            bool validPrefix =
+                instanceId.StartsWith("HID\\", StringComparison.OrdinalIgnoreCase) ||
+                instanceId.StartsWith("BTHENUM\\", StringComparison.OrdinalIgnoreCase) ||
+                instanceId.StartsWith("USB\\", StringComparison.OrdinalIgnoreCase);
+            if (!validPrefix) return false;
             if (instanceId.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
 
             for (int i = 0; i < instanceId.Length; i++)

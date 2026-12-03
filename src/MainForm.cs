@@ -921,7 +921,7 @@ namespace DualSenseHub
                 _chkAutoHidHide.Width = cardW - 36;
                 _chkGameRumble.Width = cardW - 36;
                 _btnActivateHidHide.Location = new Point(cardW - 194, 128);
-                _lblPlayStatus.Width = Math.Max(260, cardW - 224);
+                UpdatePlayStatusLabelBounds();
                 _panelPlay.UpdateScrollBounds();
             }
 
@@ -1379,6 +1379,19 @@ namespace DualSenseHub
             }
         }
 
+        private void UpdatePlayStatusLabelBounds()
+        {
+            if (_cardGuard == null || _lblPlayStatus == null || _btnActivateHidHide == null) return;
+            int availW = _btnActivateHidHide.Visible
+                ? Math.Max(260, _cardGuard.Width - _btnActivateHidHide.Width - 48)
+                : Math.Max(260, _cardGuard.Width - 36);
+            _lblPlayStatus.Width = availW;
+            bool multiLine = _btnActivateHidHide.Visible ||
+                (!string.IsNullOrEmpty(_lblPlayStatus.Text) && _lblPlayStatus.Text.Length > 68);
+            _lblPlayStatus.Height = multiLine ? 40 : 22;
+            _cardGuard.Height = multiLine ? 184 : 166;
+        }
+
         private void RefreshPlayStatusUI()
         {
             bool globalOff = _store.Config.GlobalDisableGameRumble;
@@ -1389,8 +1402,7 @@ namespace DualSenseHub
                     : "Selecciona un mando para configurar su modo de juego.";
                 _lblPlayStatus.ForeColor = globalOff ? UiTheme.AccentAmber : UiTheme.TextSecondary;
                 _btnActivateHidHide.Visible = false;
-                _lblPlayStatus.Height = globalOff ? 36 : 22;
-                _cardGuard.Height = globalOff ? 180 : 166;
+                UpdatePlayStatusLabelBounds();
                 _panelPlay.UpdateScrollBounds();
                 return;
             }
@@ -1403,8 +1415,7 @@ namespace DualSenseHub
                     : "Mando desconectado. El modo seleccionado se activará al conectarlo.";
                 _lblPlayStatus.ForeColor = globalOff ? UiTheme.AccentAmber : UiTheme.TextSecondary;
                 _btnActivateHidHide.Visible = false;
-                _lblPlayStatus.Height = 22;
-                _cardGuard.Height = 166;
+                UpdatePlayStatusLabelBounds();
                 _panelPlay.UpdateScrollBounds();
                 return;
             }
@@ -1414,9 +1425,7 @@ namespace DualSenseHub
                 : ac.EmulationStatusMessage;
             _lblPlayStatus.ForeColor = ac.HidHideNeedsAdmin ? UiTheme.AccentAmber : UiTheme.AccentGreen;
             _btnActivateHidHide.Visible = ac.HidHideNeedsAdmin;
-            bool multiLine = ac.HidHideNeedsAdmin || globalOff;
-            _lblPlayStatus.Height = multiLine ? 38 : 22;
-            _cardGuard.Height = multiLine ? 182 : 166;
+            UpdatePlayStatusLabelBounds();
             _panelPlay.UpdateScrollBounds();
         }
 
